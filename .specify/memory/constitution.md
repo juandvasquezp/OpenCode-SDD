@@ -1,50 +1,154 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+<!--
+Sync Impact Report (material temporal de revisión; eliminar antes de commit).
 
-## Core Principles
+- Cambio de versión: scaffold sin versión (placeholders intactos) → 1.0.0.
+- Principios modificados: ninguno (no existían principios ratificados previos).
+- Principios añadidos: I. Dominio Determinista Único; II. Arquitectura Hexagonal Estricta;
+  III. Gobernanza de Herramientas; IV. Verificación Estática de Fronteras;
+  V. Pruebas BDD Obligatorias.
+- Secciones añadidas: Reglas de Frontera y Persistencia; Flujo de Desarrollo y
+  Definition of Done; Gobernanza.
+- Secciones eliminadas: ninguna.
+- TODOs diferidos: ninguno (todas las fechas y valores son conocidos).
+- Fuentes: docs/constitution.md (Propuesto, 2026-11-23), docs/adr/003-arquitectura-hexagonal.md,
+  docs/adr/001-optimizacion-consulta-incidentes.md (restricciones de persistencia) e input del
+  equipo (Ruff como verificación estática; selección de adaptador outbound vía DATABASE_URL).
+-->
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+# Constitución de IncidentOps
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+- **Ámbito**: todo el repositorio (`src/`, `tests/`, `docs/`, configuración).
+- **Carácter**: normativo. Esta constitución prevalece sobre cualquier ADR, práctica o convención
+  que la contradiga; contradecirla exige enmendarla primero (ver Gobernanza).
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+Fija los principios no negociables del proyecto. `docs/ROADMAP.md` define el qué y en qué orden;
+los ADR registran las decisiones estructurales que los materializan; `AGENTS.md` contiene la guía
+operativa (comandos, rutas, trampas).
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+## Principios Fundamentales
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+### I. Dominio Determinista Único
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+- Triaje, severidad, SLA, estados y agrupación de duplicados se definen **una sola vez** en
+  `src/domain/` (`models.py`, `triage_rules.py`, `sla_calculator.py`). Ninguna otra capa los
+  reimplementa, los replica en tablas propias ni los recalcula "por conveniencia".
+- El dominio usa exclusivamente la biblioteca estándar (`datetime`, `json`, `pathlib`). Quedan
+  prohibidos el ML, las librerías de calendario y las fuentes de tiempo implícitas: toda
+  evaluación recibe su `reference_time` explícito. `sqlite3` y `tiktoken` están vetados en el
+  dominio; `tiktoken` queda confinado a la auditoría de contexto.
+- Las reglas de triaje son deterministas y ordenadas: gana la primera que coincide; existen reglas
+  primarias y un conjunto de respaldo (*fallback*) para reportes ambiguos. Un reporte sin regla
+  aplicable es un error explícito, nunca una clasificación silenciosa.
+- Los vocabularios son cerrados: severidades (`P0`–`P3`), estados en mayúsculas (`OPEN`,
+  `IN_PROGRESS`, `ESCALATION_REQUIRED`, `RESOLVED`), equipos y `duplicate_group_key`. Añadir un
+  equipo o una clave exige actualizar el vocabulario **y** las reglas en el mismo cambio; los
+  resultados de triaje se validan al construirse y fallan ruidosamente fuera del vocabulario.
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+### II. Arquitectura Hexagonal Estricta
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+ADR-003 es vinculante desde la ratificación de esta constitución: el destino hexagonal y la
+dirección de dependencias no son opcionales, aunque la migración sea incremental.
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+- `src/domain/` no importa frameworks, `sqlite3`, `typer`, `fastapi` ni `src.adapters`.
+- `src/application/` depende solo del dominio y de la biblioteca estándar: expone los casos de uso
+  compartidos en `services.py` (`IncidentService`) y declara los puertos que necesita con
+  `typing.Protocol` en `ports.py`; sin framework de inyección de dependencias.
+- `src/adapters/inbound/` contiene los adaptadores primarios: REST (FastAPI) y CLI (Typer). Un
+  futuro adaptador MCP se añade aquí reutilizando el mismo servicio, sin reimplementar triaje
+  ni SLA.
+- `src/adapters/outbound/` contiene los adaptadores secundarios que implementan los puertos de la
+  aplicación; son intercambiables y el adaptador activo se selecciona por configuración
+  (`DATABASE_URL`). Incorporar un motor nuevo (p. ej. PostgreSQL en H004) exige su propio ADR
+  previo; la selección por configuración no sustituye la gobernanza.
+- Los adaptadores solo traducen, validan y serializan en la frontera; toda decisión de negocio se
+  delega en el dominio o en el caso de uso compartido.
 
-## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
+### III. Gobernanza de Herramientas
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+- Python ≥ 3.10 gestionado con `uv`; `uv sync` es el único mecanismo de preparación del entorno.
+  Las dependencias se declaran en `pyproject.toml` con versión mínima y se justifican en el cambio
+  que las introduce.
+- REST: FastAPI + Pydantic v2. CLI: Typer. No se adoptan frameworks alternativos para las mismas
+  funciones.
+- Persistencia: `sqlite3` de la biblioteca estándar, sin ORMs ni capas de abstracción pesadas
+  (restricciones de ADR-001), hasta emitir un ADR específico para otro motor. El acceso a datos
+  vive en `src/adapters/outbound/` y se oculta tras un puerto.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+### IV. Verificación Estática de Fronteras
+
+- `uv run ruff check src/` debe pasar en cada cambio; su fallo bloquea el cambio.
+- La prueba de arquitectura basada en `ast` (`tests/test_architecture.py`) verifica la dirección
+  de dependencias del Principio II y hace fallar la suite si se viola.
+- La verificación estática y la prueba de arquitectura son complementarias: Ruff como puerta
+  rápida de estilo e imports prohibidos, la prueba `ast` como verificación semántica de fronteras.
+
+### V. Pruebas BDD Obligatorias
+
+- Cada capacidad se especifica en BDD con escenarios `Given / When / Then` antes de implementarse,
+  en español y con lenguaje de negocio.
+- Las pruebas de aceptación automatizadas usan `pytest` y recorren esos escenarios por cada
+  adaptador primario. `uv run pytest -v` en verde es condición necesaria para dar un cambio por
+  terminado.
+- El dominio se prueba sin I/O; los adaptadores secundarios, con `:memory:` o dobles de prueba.
+  Los smoke tests `-m` se conservan como verificación rápida, no como sustituto de la suite.
+
+## Reglas de Frontera y Persistencia
+
+- Los esquemas de transporte (Pydantic, modelos de CLI) viven en el adaptador y se mapean a
+  entidades de dominio; nunca cruzan hacia dentro.
+- Toda interfaz (REST, CLI, futuro MCP) expone el mismo comportamiento observable; solo cambian
+  serialización, códigos de salida y formato de error. `IncidentService` es el único punto de
+  validación de entrada: HTTP y CLI no replican reglas.
+- Tabla normativa de SLA (ADR-002), única y vigente:
+
+  | Severidad | Resolución máxima | Cobertura       |
+  | :-------- | ----------------: | :-------------- |
+  | `P0`      |           60 min | 24x7            |
+  | `P1`      |          240 min | 24x7            |
+  | `P2`      |          480 min | L-V 08:00–18:00 |
+  | `P3`      |         1440 min | L-V 08:00–18:00 |
+
+- Horario hábil: lunes a viernes, 08:00–18:00 (600 min/día), sin feriados; sábados y domingos no
+  consumen SLA. `is_breached` es verdadero solo si `elapsed_minutes > max_resolution_minutes`
+  (estrictamente). Escalamiento preventivo al 75 %: `escalation_threshold_ratio = 0.75`; un
+  incidente no `RESOLVED` requiere escalamiento al alcanzar el umbral **o** al incumplir.
+- El código heredado del `src/` plano queda congelado: los shims (`models.py`, `triage_rules.py`,
+  `sla_calculator.py`) reexportan desde `src/domain/`; `incident_repository.py` y
+  `context_audit.py` siguen como legado. No se les añaden capacidades nuevas y ningún módulo
+  nuevo copia su lógica. La deuda intencional de `get_active_incidents_summary` se conserva hasta
+  que una tarea pida explícitamente optimizarla.
+- Fuera de alcance (se definen al iniciar el hito correspondiente y no pueden contradecir los
+  principios): contratos HTTP concretos, autenticación, multi-tenancy, proveedor de nube y CI.
+
+## Flujo de Desarrollo y Definition of Done
+
+- `data/sample_incidents.json` es el fixture canónico (10 casos). Los mismos casos producen
+  idénticas salidas (severidad, componente, equipo, clave y minutos) sin importar qué adaptador
+  primario los invoque.
+- Si cambian `src/`, `data/` o `docs/adr/`, se re-ejecuta `context_audit` y se actualizan las
+  tablas de tokens de `CONTEXT_LOG.md`: son mediciones reales, no estimaciones.
+- Un cambio está terminado cuando:
+  1. Los escenarios BDD afectados pasan.
+  2. `uv run pytest` está en verde.
+  3. `uv run ruff check src/` está en verde.
+  4. La prueba de arquitectura sigue en verde.
+  5. ADR y constitución siguen siendo ciertos.
+  6. `CONTEXT_LOG.md` se actualizó si cambiaron `src/`, `data/` o `docs/adr/`.
+
+## Gobernanza
+
+- Esta constitución prevalece sobre cualquier otra práctica; un ADR, una práctica o una convención
+  que la contradiga exige enmendarla primero.
+- Enmiendas:
+  - Cambiar el Principio I exige un ADR aceptado (afecta comportamiento observable).
+  - Cambiar el Principio II exige un ADR que reemplace a ADR-003.
+  - Cambiar los Principios III–V o las secciones de reglas y flujo exige actualizar
+    `pyproject.toml` y `AGENTS.md` en el mismo cambio.
+  - Toda enmienda actualiza versión y fechas del pie.
+- Versionado del documento (semántico): MAJOR por eliminación o redefinición incompatible de
+  principios; MINOR por principio o sección nueva, o guía materialmente ampliada; PATCH por
+  clarificaciones y ajustes no semánticos.
+- Revisión de cumplimiento: cada cambio verifica Ruff, la suite `pytest` y la prueba de
+  arquitectura antes de darse por terminado. La guía operativa de runtime vive en `AGENTS.md`.
+
+**Versión**: 1.0.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-11-23
