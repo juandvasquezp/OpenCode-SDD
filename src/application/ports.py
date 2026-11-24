@@ -13,8 +13,12 @@ class IncidentRepositoryPort(Protocol):
     (H003) y del chequeo operativo (H004).
     """
 
-    def save_incident(self, incident: Incident, duplicate_group_key: Optional[str] = None) -> None:
-        """Persiste o reemplaza un incidente por su identificador."""
+    def save_incident(self, incident: Incident) -> None:
+        """Persiste o reemplaza un incidente por su identificador.
+
+        La clasificación (equipo recomendado y clave de agrupación) viaja en la
+        entidad: es la única fuente de verdad (constitución, Principio I).
+        """
         ...
 
     def get_incident(self, incident_id: str) -> Optional[Incident]:

@@ -1,6 +1,6 @@
 """Esquemas de transporte del adaptador HTTP, independientes de las reglas de negocio."""
 
-from typing import List
+from typing import List, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -26,6 +26,65 @@ class TriageResponse(BaseModel):
     duplicate_group_key: str
     rationale: str
     consistency_ratio: float = 1.0
+
+
+class CreateIncidentRequest(BaseModel):
+    """Cuerpo de entrada del endpoint de creación.
+
+    Entradas con `str` planos: la validación de negocio vive solo en
+    `IncidentService` (constitución §2); ningún validador Pydantic la replica.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    title: str
+    raw_text: str
+    incident_id: Optional[str] = None
+    created_at: Optional[str] = None
+    status: Optional[str] = "OPEN"
+
+
+class IncidentCreatedResponse(BaseModel):
+    """Confirmación de creación con la clasificación completa y el aviso de duplicado."""
+
+    incident_id: str
+    title: str
+    component: str
+    severity: SeverityLevel
+    status: IncidentStatus
+    recommended_team: TeamName
+    duplicate_group_key: str
+    rationale: str
+    consistency_ratio: float = 1.0
+    created_at: str
+    is_duplicate: bool
+    duplicate_of: List[str] = Field(default_factory=list)
+
+
+class SLAEvaluationResponse(BaseModel):
+    """Evaluación determinista del SLA de un incidente para una marca de referencia."""
+
+    incident_id: str
+    severity: SeverityLevel
+    elapsed_minutes: int
+    allowed_minutes: int
+    remaining_minutes: int
+    is_breached: bool
+    requires_escalation: bool
+
+
+class IncidentDetailResponse(BaseModel):
+    """Ciclo de vida de un incidente registrado, consultable por identificador."""
+
+    incident_id: str
+    title: str
+    component: str
+    severity: SeverityLevel
+    status: IncidentStatus
+    recommended_team: Optional[TeamName] = None
+    duplicate_group_key: Optional[str] = None
+    created_at: str
+    resolved_at: Optional[str] = None
 
 
 class ActiveIncidentItem(BaseModel):

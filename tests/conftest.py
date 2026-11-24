@@ -20,6 +20,25 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 # Lunes dentro del horario hábil: marca de referencia determinista del resumen.
 SUMMARY_REFERENCE_TIME = "2026-11-23T12:00:00"
 
+# Reportes canónicos de los escenarios del ciclo de vida (H003): clasifican de
+# forma determinista con las reglas de triaje vigentes.
+PAYMENTS_OUTAGE_RAW_TEXT = (
+    "Caída total del gateway de pagos: errores HTTP 502 en todos los comercios "
+    "y ningún pago logra procesarse."
+)
+SLOW_EXCEL_RAW_TEXT = (
+    "La exportación mensual a Excel tarda 40 segundos en completarse desde el "
+    "reporte de facturación."
+)
+DB_POOL_RAW_TEXT = (
+    "PostgreSQL reporta el pool de conexiones con 94% de uso y timeouts "
+    "intermitentes en el nodo primario."
+)
+ACCOUNT_LOCKOUT_RAW_TEXT = (
+    "El usuario no puede ingresar: cuenta bloqueada tras intentar acceder tres "
+    "veces seguidas."
+)
+
 
 @pytest.fixture(scope="session")
 def sample_incidents() -> List[Dict[str, Any]]:
@@ -74,6 +93,61 @@ def summary_client(summary_service):
 def summary_cli_app(summary_service):
     """Aplicación Typer con el servicio del resumen inyectado."""
     return create_cli(service=summary_service)
+
+
+@pytest.fixture
+def lifecycle_service(repository):
+    """Caso de uso con repositorio en memoria para el ciclo de vida (H003)."""
+    return IncidentService(repository=repository)
+
+
+@pytest.fixture
+def lifecycle_client(lifecycle_service):
+    """Cliente HTTP con el servicio del ciclo de vida inyectado."""
+    return TestClient(create_app(service=lifecycle_service))
+
+
+@pytest.fixture
+def lifecycle_cli_app(lifecycle_service):
+    """Aplicación Typer con el servicio del ciclo de vida inyectado."""
+    return create_cli(service=lifecycle_service)
+
+
+@pytest.fixture
+def seed_incident(repository):
+    """Helper de siembra de duplicados: construye y persiste un incidente directo.
+
+    Permite sembrar equivalentes abiertos o resueltos con una clave de
+    agrupación concreta sin pasar por el triaje (estados de control de H003).
+    """
+
+    def _seed(
+        *,
+        incident_id: str,
+        title: str,
+        component: str,
+        severity: str,
+        status: str,
+        created_at: datetime,
+        duplicate_group_key: str,
+        recommended_team: str,
+        resolved_at=None,
+    ):
+        incident = Incident(
+            incident_id=incident_id,
+            title=title,
+            component=component,
+            severity=severity,
+            status=status,
+            created_at=created_at,
+            resolved_at=resolved_at,
+            recommended_team=recommended_team,
+            duplicate_group_key=duplicate_group_key,
+        )
+        repository.save_incident(incident)
+        return incident
+
+    return _seed
 
 
 @pytest.fixture

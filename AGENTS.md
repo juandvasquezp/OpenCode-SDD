@@ -24,9 +24,24 @@ pero esa ruta no existe.
   resumen de solo lectura de incidentes activos (`OPEN`, `IN_PROGRESS`, `ESCALATION_REQUIRED`);
   imprime una línea JSON con `total_active`, `breached_count` e `incidents`; almacén vacío o sin
   coincidencias → ceros con exit 0.
+- `uv run python -m src.adapters.inbound.cli create --title <t> --raw-text <texto> [--incident-id <id>] [--created-at <ISO 8601>] [--status <estado>]` —
+  crea un incidente de forma persistente con su clasificación; `incident_id` se autogenera con
+  formato `INC-<HEX8>` si se omite, `status` default `OPEN` (vocabulario cerrado); éxito imprime
+  una línea JSON con la clasificación completa, `is_duplicate` y `duplicate_of`; id existente →
+  conflicto (exit 1), campos vacíos → `error: <campo>: <mensaje>` en `stderr` con exit 1.
+- `uv run python -m src.adapters.inbound.cli sla --incident-id <id> [--reference-time <ISO 8601>]` —
+  auditoría determinista del SLA de un incidente (pasado o presente); imprime `elapsed_minutes`,
+  `allowed_minutes`, `remaining_minutes`, `is_breached` y `requires_escalation`; id inexistente →
+  exit 1, referencia anterior a la creación → exit 1.
+- `uv run python -m src.adapters.inbound.cli show --incident-id <id>` — consulta del ciclo de vida
+  por identificador (estado, clasificación, marcas de tiempo); id inexistente → exit 1.
 - `uv run uvicorn src.adapters.inbound.api.app:app --host 127.0.0.1 --port 8000` — servidor HTTP;
-  endpoints `POST /api/v1/incidents/triage` y `GET /api/v1/incidents/summary`
-  (query params opcionales `component` y `reference_time`; errores `422 application/problem+json`).
+  endpoints `POST /api/v1/incidents/triage`, `GET /api/v1/incidents/summary`
+  (query params opcionales `component` y `reference_time`), `POST /api/v1/incidents` (creación,
+  `201 Created`; id existente → `409`), `GET /api/v1/incidents/{incident_id}/sla` (auditoría de
+  SLA con `reference_time` opcional; inexistente → `404`, referencia anterior a la creación →
+  `422`) y `GET /api/v1/incidents/{incident_id}` (ciclo de vida; inexistente → `404`); errores de
+  validación `422 application/problem+json`.
 - `uv run ruff check src/` — verificación estática de fronteras; obligatoria antes de dar un
   cambio por terminado. Configuración jerárquica: `[tool.ruff.lint]` en `pyproject.toml`
   (`select = ["E4", "E7", "E9", "F", "TID"]`, `ban-relative-imports = "parents"`) y
@@ -45,25 +60,37 @@ Usa `-m src.<modulo>`.
 ## Arquitectura
 
 - `src/domain/models.py` — dataclasses compartidas y vocabularios cerrados (`VALID_TEAMS`,
-  `VALID_DUPLICATE_GROUP_KEYS`, `SeverityLevel`, `IncidentStatus`).
+  `VALID_DUPLICATE_GROUP_KEYS`, `SeverityLevel`, `IncidentStatus`). `Incident` lleva opcionalmente
+  su clasificación (`recommended_team`, `duplicate_group_key`, default `None`).
 - `src/domain/sla_calculator.py` — dueño de `SLA_POLICY_TABLE` y `evaluate_sla_status`: P0/P1 24x7;
-  P2/P3 solo L-V 08:00–18:00 (ADR-002).
+  P2/P3 solo L-V 08:00–18:00 (ADR-002). `normalize_timestamps` fija la convención naive/aware
+  (naive = UTC al mezclar) sin consultar el reloj.
 - `src/domain/triage_rules.py` — reglas deterministas ordenadas (primarias + fallback); gana la
   primera que coincide. Su harness `__main__` lee `data/sample_incidents.json` con `parents[2]`.
-- `src/application/services.py` — `IncidentService.triage_incident` (stateless) y
-  `IncidentService.get_active_incidents_summary` (requiere repositorio inyectado; resuelve
-  `reference_time=None` con el instante actual en la capa de aplicación); `ValidationError(field, message)`
-  valida `strip()`, 64 caracteres de `incident_id`, 1..8,000 de `raw_text`, filtro `component`
-  vacío y formato ISO 8601 de `reference_time`, y delega en el dominio. `InvalidTriageInput`
-  es un alias. `ports.py` declara `IncidentRepositoryPort` (`Protocol`).
+- `src/application/services.py` — `IncidentService.triage_incident` (stateless),
+  `IncidentService.get_active_incidents_summary`, `IncidentService.create_incident`
+  (clasifica, persiste y avisa duplicados; autogenera `INC-<HEX8>`; requiere repositorio
+  inyectado), `IncidentService.evaluate_incident_sla` (auditoría determinista; `404` vía
+  `IncidentNotFoundError`, `422` por referencia anterior a la creación) y
+  `IncidentService.get_incident_lifecycle`; resuelven `reference_time`/`created_at=None` con el
+  instante actual en la capa de aplicación; `ValidationError(field, message)` valida `strip()`,
+  64 caracteres de `incident_id`, 1..8,000 de `raw_text`, 256 de `title`, 1..8,000 de `raw_text`,
+  vocabulario de `status`, filtro `component` vacío y formato ISO 8601, y delega en el dominio.
+  `InvalidTriageInput` es un alias; `IncidentAlreadyExistsError` marca el conflicto de creación.
+  `ports.py` declara `IncidentRepositoryPort` (`Protocol`); `save_incident` persiste los campos
+  de la entidad.
 - `src/adapters/outbound/` — `sqlite_repository.py` (`SQLiteIncidentRepository`, Opción A de
-  ADR-001: `WHERE` parametrizado + índice `(component, status)`, sin tabla `sla_policies`) y
+  ADR-001: `WHERE` parametrizado + índices `(component, status)` y `(duplicate_group_key, status)`,
+  sin tabla `sla_policies`; migración guardada de `recommended_team` para almacenes de archivo) y
   `factory.py` (`create_repository()` desde `DATABASE_URL`). Única capa que toca `sqlite3`.
 - `src/adapters/inbound/api/` — FastAPI: `schemas.py` (Pydantic v2) y `app.py` con
-  `create_app()`; expone `POST /api/v1/incidents/triage` y
-  `GET /api/v1/incidents/summary`, con errores `application/problem+json`.
-- `src/adapters/inbound/cli.py` — Typer: `create_cli()` y subcomando `triage`; imprime JSON en
-  una línea y traduce `ValidationError` a `stderr` con exit 1.
+  `create_app()`; expone `POST /api/v1/incidents/triage`, `GET /api/v1/incidents/summary`,
+  `POST /api/v1/incidents` (`201`), `GET /api/v1/incidents/{incident_id}/sla` y
+  `GET /api/v1/incidents/{incident_id}`, con errores `application/problem+json`
+  (`422` validación, `404` no encontrado, `409` conflicto).
+- `src/adapters/inbound/cli.py` — Typer: `create_cli()` y subcomandos `triage`, `create`, `sla`,
+  `show` y `summary`; imprime JSON en una línea y traduce `ValidationError`,
+  `IncidentNotFoundError` e `IncidentAlreadyExistsError` a `stderr` con exit 1.
 - `src/models.py`, `src/triage_rules.py`, `src/sla_calculator.py` — shims de compatibilidad que
   reexportan desde `src/domain/`; conservan los comandos `-m` y los imports heredados.
 - `src/incident_repository.py` — SQLite heredado; importa la tabla de SLA y el evaluador desde

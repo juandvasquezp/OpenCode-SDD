@@ -9,20 +9,34 @@ from fastapi.responses import JSONResponse
 
 from src.adapters.inbound.api.schemas import (
     ActiveIncidentsSummaryResponse,
+    CreateIncidentRequest,
+    IncidentCreatedResponse,
+    IncidentDetailResponse,
     ProblemDetail,
     ProblemError,
+    SLAEvaluationResponse,
     TriageRequest,
     TriageResponse,
 )
 from src.adapters.outbound.factory import create_repository
-from src.application.services import IncidentService, ValidationError
+from src.application.services import (
+    IncidentAlreadyExistsError,
+    IncidentNotFoundError,
+    IncidentService,
+    ValidationError,
+)
 
 TRIAGE_PATH = "/api/v1/incidents/triage"
 SUMMARY_PATH = "/api/v1/incidents/summary"
+CREATE_PATH = "/api/v1/incidents"
+SLA_PATH = "/api/v1/incidents/{incident_id}/sla"
+INCIDENT_PATH = "/api/v1/incidents/{incident_id}"
 
 PROBLEM_VALIDATION = "urn:incidentops:problem:validation-error"
 PROBLEM_MALFORMED_JSON = "urn:incidentops:problem:malformed-json"
 PROBLEM_INTERNAL = "urn:incidentops:problem:internal-error"
+PROBLEM_CONFLICT = "urn:incidentops:problem:incident-conflict"
+PROBLEM_NOT_FOUND = "urn:incidentops:problem:incident-not-found"
 
 
 def _problem_response(
@@ -96,6 +110,28 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
             headers={"Cache-Control": "no-store"},
         )
 
+    @app.post(
+        CREATE_PATH,
+        response_model=None,
+        status_code=status.HTTP_201_CREATED,
+        summary="Crea un incidente de forma persistente con su clasificación",
+    )
+    def create_incident(payload: CreateIncidentRequest) -> JSONResponse:
+        result = incident_service.create_incident(
+            title=payload.title,
+            raw_text=payload.raw_text,
+            incident_id=payload.incident_id,
+            created_at=payload.created_at,
+            status=payload.status or "OPEN",
+        )
+        body = IncidentCreatedResponse(**result).model_dump()
+        return JSONResponse(
+            status_code=status.HTTP_201_CREATED,
+            content=body,
+            media_type="application/json; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.exception_handler(RequestValidationError)
     async def handle_request_validation(
         _request: Request, exc: RequestValidationError
@@ -137,6 +173,73 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
             "Solicitud inválida",
             exc.message,
             [ProblemError(field=exc.field, message=exc.message)],
+        )
+
+    @app.get(
+        SLA_PATH,
+        response_model=None,
+        status_code=status.HTTP_200_OK,
+        summary="Auditoría determinista del SLA de un incidente",
+    )
+    def evaluate_incident_sla(
+        incident_id: str,
+        reference_time: Optional[str] = Query(
+            default=None,
+            description="Marca de referencia ISO 8601; por defecto, el instante actual.",
+        ),
+    ) -> JSONResponse:
+        result = incident_service.evaluate_incident_sla(
+            incident_id=incident_id,
+            reference_time=reference_time,
+        )
+        body = SLAEvaluationResponse(**result).model_dump()
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content=body,
+            media_type="application/json; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get(
+        INCIDENT_PATH,
+        response_model=None,
+        status_code=status.HTTP_200_OK,
+        summary="Consulta del ciclo de vida de un incidente por identificador",
+    )
+    def get_incident_lifecycle(incident_id: str) -> JSONResponse:
+        result = incident_service.get_incident_lifecycle(incident_id=incident_id)
+        body = IncidentDetailResponse(**result).model_dump()
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content=body,
+            media_type="application/json; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.exception_handler(IncidentNotFoundError)
+    async def handle_incident_not_found(
+        _request: Request, exc: IncidentNotFoundError
+    ) -> JSONResponse:
+        message = "no existe el incidente"
+        return _problem_response(
+            status.HTTP_404_NOT_FOUND,
+            PROBLEM_NOT_FOUND,
+            "No encontrado",
+            f"El incidente {exc.incident_id} no está registrado.",
+            [ProblemError(field="incident_id", message=message)],
+        )
+
+    @app.exception_handler(IncidentAlreadyExistsError)
+    async def handle_incident_conflict(
+        _request: Request, exc: IncidentAlreadyExistsError
+    ) -> JSONResponse:
+        message = "ya existe un incidente con ese identificador"
+        return _problem_response(
+            status.HTTP_409_CONFLICT,
+            PROBLEM_CONFLICT,
+            "Conflicto",
+            f"No se creó el incidente: {message} ({exc.incident_id}).",
+            [ProblemError(field="incident_id", message=message)],
         )
 
     @app.exception_handler(Exception)

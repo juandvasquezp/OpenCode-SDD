@@ -1,10 +1,12 @@
 """Adaptador secundario de persistencia SQLite de incidentes.
 
 Implementa la Opción A de ADR-001: filtrado SQL con predicados parametrizados
-sobre `component` y `status`, índice compuesto `(component, status)` y sin
-tabla `sla_policies` — la evaluación de SLA vive solo en el dominio
-(constitución, Principio I). El módulo legado `src/incident_repository.py`
-permanece congelado con su deuda documentada.
+sobre `component` y `status`, índices compuestos `(component, status)` y
+`(duplicate_group_key, status)`, y sin tabla `sla_policies` — la evaluación de
+SLA vive solo en el dominio (constitución, Principio I). La clasificación
+(equipo recomendado y clave de agrupación) se persiste desde la entidad. El
+módulo legado `src/incident_repository.py` permanece congelado con su deuda
+documentada.
 """
 
 import sqlite3
@@ -27,7 +29,8 @@ CREATE TABLE IF NOT EXISTS incidents (
     ),
     created_at TEXT NOT NULL,
     resolved_at TEXT,
-    duplicate_group_key TEXT
+    duplicate_group_key TEXT,
+    recommended_team TEXT
 )
 """
 
@@ -36,9 +39,14 @@ _INDEX = (
     "ON incidents (component, status)"
 )
 
+_INDEX_DUP = (
+    "CREATE INDEX IF NOT EXISTS idx_incidents_dup_key "
+    "ON incidents (duplicate_group_key, status)"
+)
+
 _SELECT_COLUMNS = (
     "incident_id, title, component, severity, status, "
-    "created_at, resolved_at, duplicate_group_key"
+    "created_at, resolved_at, duplicate_group_key, recommended_team"
 )
 
 
@@ -52,6 +60,8 @@ def _row_to_incident(row: sqlite3.Row) -> Incident:
         status=row["status"],
         created_at=datetime.fromisoformat(row["created_at"]),
         resolved_at=datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
+        duplicate_group_key=row["duplicate_group_key"],
+        recommended_team=row["recommended_team"],
     )
 
 
@@ -65,13 +75,21 @@ class SQLiteIncidentRepository(IncidentRepositoryPort):
         self.conn.row_factory = sqlite3.Row
         self.conn.execute(_SCHEMA)
         self.conn.execute(_INDEX)
+        self.conn.execute(_INDEX_DUP)
+        self._migrate_recommended_team()
         self.conn.commit()
 
-    def save_incident(self, incident: Incident, duplicate_group_key: Optional[str] = None) -> None:
+    def _migrate_recommended_team(self) -> None:
+        """Añade `recommended_team` a almacenes de archivo creados antes de H003."""
+        columns = {row["name"] for row in self.conn.execute("PRAGMA table_info(incidents)")}
+        if "recommended_team" not in columns:
+            self.conn.execute("ALTER TABLE incidents ADD COLUMN recommended_team TEXT")
+
+    def save_incident(self, incident: Incident) -> None:
         """Inserta o reemplaza el incidente por su identificador."""
         self.conn.execute(
             f"INSERT OR REPLACE INTO incidents ({_SELECT_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 incident.incident_id,
                 incident.title,
@@ -80,7 +98,8 @@ class SQLiteIncidentRepository(IncidentRepositoryPort):
                 incident.status,
                 incident.created_at.isoformat(),
                 incident.resolved_at.isoformat() if incident.resolved_at else None,
-                duplicate_group_key,
+                incident.duplicate_group_key,
+                incident.recommended_team,
             ),
         )
         self.conn.commit()
@@ -94,10 +113,11 @@ class SQLiteIncidentRepository(IncidentRepositoryPort):
         return _row_to_incident(row) if row is not None else None
 
     def find_open_duplicates(self, duplicate_group_key: str) -> List[Incident]:
-        """Devuelve los incidentes activos con la clave de duplicado dada (base de H003)."""
+        """Devuelve los incidentes activos con la clave dada, del más antiguo al más reciente."""
         rows = self.conn.execute(
             f"SELECT {_SELECT_COLUMNS} FROM incidents "
-            "WHERE duplicate_group_key = ? AND status IN (?, ?, ?)",
+            "WHERE duplicate_group_key = ? AND status IN (?, ?, ?) "
+            "ORDER BY created_at ASC",
             (duplicate_group_key, *ACTIVE_STATUSES),
         ).fetchall()
         return [_row_to_incident(row) for row in rows]

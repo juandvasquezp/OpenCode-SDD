@@ -1,6 +1,6 @@
 """Motor determinista de cálculo y evaluación de SLA para IncidentOps."""
 
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from typing import Dict, List, Tuple
 
 from src.domain.models import Incident, SLAEvaluation, SLARule, SeverityLevel
@@ -21,6 +21,25 @@ def get_sla_rule_for_severity(severity: SeverityLevel) -> SLARule:
     if severity not in SLA_POLICY_TABLE:
         raise ValueError(f"Severidad no válida: {severity}")
     return SLA_POLICY_TABLE[severity]
+
+
+def normalize_timestamps(
+    created_at: datetime, reference_time: datetime
+) -> Tuple[datetime, datetime]:
+    """Normaliza un par de marcas temporales naive/aware de forma consistente.
+
+    Si exactamente una de las dos marcas lleva zona horaria (aware), la marca
+    ingenua (naive) se interpreta como UTC. Si ambas comparten el mismo tipo,
+    se devuelven sin cambios. Es la convención única de comparación temporal
+    del dominio: nunca se comparan marcas de tipos distintos.
+    """
+    created_is_aware = created_at.tzinfo is not None
+    reference_is_aware = reference_time.tzinfo is not None
+    if created_is_aware and not reference_is_aware:
+        return created_at, reference_time.replace(tzinfo=timezone.utc)
+    if reference_is_aware and not created_is_aware:
+        return created_at.replace(tzinfo=timezone.utc), reference_time
+    return created_at, reference_time
 
 
 def _calculate_business_minutes(start_time: datetime, end_time: datetime) -> int:
@@ -55,15 +74,16 @@ def evaluate_sla_status(incident: Incident, reference_time: datetime) -> SLAEval
     """
     rule = get_sla_rule_for_severity(incident.severity)
     end_time = incident.resolved_at or reference_time
+    created_at, end_time = normalize_timestamps(incident.created_at, end_time)
 
-    if end_time < incident.created_at:
+    if end_time < created_at:
         raise ValueError("El tiempo de referencia no puede ser anterior a la creación.")
 
     if rule.operates_24x7:
-        delta_seconds = (end_time - incident.created_at).total_seconds()
+        delta_seconds = (end_time - created_at).total_seconds()
         elapsed_minutes = int(delta_seconds // 60)
     else:
-        elapsed_minutes = _calculate_business_minutes(incident.created_at, end_time)
+        elapsed_minutes = _calculate_business_minutes(created_at, end_time)
 
     remaining_minutes = rule.max_resolution_minutes - elapsed_minutes
     is_breached = elapsed_minutes > rule.max_resolution_minutes

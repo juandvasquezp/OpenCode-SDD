@@ -587,17 +587,17 @@ Completa la tabla con los resultados obtenidos al auditar los símbolos con `uv 
 
 | Estrategia de Recolección de Contexto | Alcance (Archivos / Nodos) | Caracteres Totales | Tokens (`tiktoken o200k_base`) | % de Reducción vs. Fuerza Bruta |
 | :--- | :--- | :---: | :---: | :---: |
-| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (27 archivos) | 90,204 | 21,791 | 0% (Línea base) |
-| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (7 archivos) | 35,107 | 8,259 | 62.1% |
-| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 5,170 | 1,262 | **94.2%** |
+| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (27 archivos) | 110,651 | 26,069 | 0% (Línea base) |
+| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (7 archivos) | 45,213 | 10,347 | 60.3% |
+| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 5,509 | 1,347 | **94.8%** |
 
 **Símbolo `classify_incident_report`** (usado en los Pasos 1.2 y 1.3):
 
 | Estrategia de Recolección de Contexto | Alcance (Archivos / Nodos) | Caracteres Totales | Tokens (`tiktoken o200k_base`) | % de Reducción vs. Fuerza Bruta |
 | :--- | :--- | :---: | :---: | :---: |
-| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (27 archivos) | 90,204 | 21,791 | 0% (Línea base) |
-| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (5 archivos) | 17,804 | 4,119 | 81.1% |
-| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 3,739 | 941 | **95.7%** |
+| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (27 archivos) | 110,651 | 26,069 | 0% (Línea base) |
+| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (5 archivos) | 26,958 | 5,986 | 77.0% |
+| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 4,029 | 1,015 | **96.1%** |
 
 **Análisis de ahorro en mis prompts reales:**
 
@@ -605,6 +605,7 @@ Completa la tabla con los resultados obtenidos al auditar los símbolos con `uv 
 - En el **Paso 2** pegué el bloque LSP de `evaluate_sla_status` (1,204 tokens) en **3 ocasiones** (Chat 1 de exploración, Chat 2 para el ADR, y el prompt de refactorización): ~17,600 tokens ahorrados por uso → **~52,800 tokens ahorrados**.
 - Nota: las mediciones se re-ejecutaron tras la migración a `src/domain/` y tras redactar ADR-001 (`docs/adr/*.md` entra en el alcance de la fuerza bruta: 22 → 23 archivos, 16,945 → 18,812 tokens); el nivel `grep` de `evaluate_sla_status` arrastra 6 archivos (dominio, shims, el repositorio legado y el propio auditor), mientras que el bloque LSP se mantiene pequeño porque solo extrae definición + tipos + referencias.
 - Nota (H002, 2026-11-23): re-medición tras el hito de resumen de incidentes activos — el alcance de la fuerza bruta pasa de 23 → 27 archivos (18,812 → 21,791 tokens) al sumarse `src/application/ports.py`, el paquete `src/adapters/outbound/` (repositorio SQLite y factory) y la nota de aplicación de ADR-001; el nivel `grep` de `evaluate_sla_status` sube a 7 archivos al invocarlo ahora también `IncidentService.get_active_incidents_summary`. El bloque LSP sigue siendo el más económico (1,262 tokens, 94.2% de reducción).
+- Nota (H003, 2026-11-24): re-medición tras el hito de ciclo de vida, duplicados y auditoría de SLA — el alcance de la fuerza bruta se mantiene en 27 archivos (sin archivos nuevos: se extienden `models.py`, `sla_calculator.py`, `services.py`, `sqlite_repository.py`, `app.py`, `schemas.py` y `cli.py`), pero el contenido crece de 90,204 → 110,651 caracteres (21,791 → 26,069 tokens). El nivel `grep` de `evaluate_sla_status` conserva 7 archivos y sube a 10,347 tokens al invocarlo ahora también `IncidentService.evaluate_incident_sla`; el de `classify_incident_report` sube a 5,986 tokens al invocarlo `IncidentService.create_incident`. Los bloques LSP siguen siendo los más económicos (1,347 tokens, 94.8%; y 1,015 tokens, 96.1%).
 
 ### 4.2 Comparación de Formatos de Serialización (`--compare-formats`)
 Registra los tokens medidos con `tiktoken` para los 10 incidentes en JSON indentado, JSON compacto, YAML y CSV, y explica qué formato elegirías al inyectar datos tabulares o logs largos en la ventana de contexto.
