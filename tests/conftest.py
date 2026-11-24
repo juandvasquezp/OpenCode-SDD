@@ -3,7 +3,7 @@
 import json
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,6 +12,7 @@ from typer.testing import CliRunner
 from src.adapters.inbound.api.app import create_app
 from src.adapters.inbound.cli import create_cli
 from src.adapters.outbound.factory import create_repository
+from src.application.ports import IncidentRepositoryPort
 from src.application.services import IncidentService
 from src.domain.models import Incident
 
@@ -111,6 +112,72 @@ def lifecycle_client(lifecycle_service):
 def lifecycle_cli_app(lifecycle_service):
     """Aplicación Typer con el servicio del ciclo de vida inyectado."""
     return create_cli(service=lifecycle_service)
+
+
+class UnavailableIncidentRepository(IncidentRepositoryPort):
+    """Doble de prueba que reporta el almacén como no disponible.
+
+    `health_results` configura la secuencia de respuestas de `check_health()`
+    (una por llamada), lo que permite alternar entre consultas y verificar que
+    el chequeo es en vivo, sin caché (FR-005).
+    """
+
+    def __init__(self, health_results: Optional[List[bool]] = None) -> None:
+        self.health_results = list(health_results or [False])
+        self.health_calls = 0
+
+    def check_health(self) -> bool:
+        index = min(self.health_calls, len(self.health_results) - 1)
+        self.health_calls += 1
+        return self.health_results[index]
+
+    def save_incident(self, incident: Incident) -> None:
+        raise NotImplementedError("doble no-disponible: no persiste")
+
+    def get_incident(self, incident_id: str):
+        return None
+
+    def find_open_duplicates(self, duplicate_group_key: str):
+        return []
+
+    def list_active_incidents(self, component_filter: Optional[str] = None):
+        return []
+
+
+@pytest.fixture
+def health_service(repository):
+    """Caso de uso con repositorio SQLite :memory: para el chequeo de salud."""
+    return IncidentService(repository=repository)
+
+
+@pytest.fixture
+def health_client(health_service):
+    """Cliente HTTP con el servicio del chequeo de salud inyectado."""
+    return TestClient(create_app(service=health_service))
+
+
+@pytest.fixture
+def health_cli_app(health_service):
+    """Aplicación Typer con el servicio del chequeo de salud inyectado."""
+    return create_cli(service=health_service)
+
+
+@pytest.fixture
+def unhealthy_service():
+    """Caso de uso con el doble no-disponible (check_health() falso)."""
+    return IncidentService(repository=UnavailableIncidentRepository())
+
+
+@pytest.fixture
+def unhealthy_client(unhealthy_service):
+    """Cliente HTTP con el doble no-disponible inyectado."""
+    return TestClient(create_app(service=unhealthy_service))
+
+
+@pytest.fixture
+def unhealthy_cli_app(unhealthy_service):
+    """Aplicación Typer con el doble no-disponible inyectado."""
+    return create_cli(service=unhealthy_service)
 
 
 @pytest.fixture

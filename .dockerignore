@@ -1,0 +1,17 @@
+# Artefactos locales excluidos del build de la imagen (FR-007).
+.git
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.ruff_cache
+*.db
+*.log
+*.pdf
+.env*
+.vscode
+.idea
+specs/
+docs/
+data/
+CONTEXT_LOG.md

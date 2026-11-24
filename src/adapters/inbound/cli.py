@@ -187,6 +187,21 @@ def create_cli(service: Optional[IncidentService] = None) -> typer.Typer:
 
         typer.echo(json.dumps(result, ensure_ascii=False))
 
+    @cli.command("health")
+    def health() -> None:
+        """Verifica la conectividad del almacén activo y escribe el estado como JSON."""
+        if incident_service.check_health():
+            typer.echo(
+                json.dumps({"status": "ok", "database": "connected"}, ensure_ascii=False)
+            )
+            return
+        typer.echo(
+            json.dumps(
+                {"status": "error", "database": "unavailable"}, ensure_ascii=False
+            )
+        )
+        raise typer.Exit(code=1)
+
     return cli
 
 

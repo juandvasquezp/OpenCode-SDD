@@ -8,7 +8,10 @@ from typing import Iterator
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC = PROJECT_ROOT / "src"
 
-FRAMEWORKS = {"fastapi", "pydantic", "sqlite3", "typer", "uvicorn"}
+FRAMEWORKS = {"fastapi", "pydantic", "psycopg", "sqlite3", "typer", "uvicorn"}
+
+# Drivers de salida autorizados exclusivamente en src/adapters/outbound/ (ADR-004).
+OUTPUT_DRIVERS = {"psycopg"}
 
 
 def _imports(path: Path) -> Iterator[str]:
@@ -60,7 +63,8 @@ def test_outbound_solo_stdlib_dominio_y_aplicacion() -> None:
                     ("src.domain", "src.application", "src.adapters.outbound")
                 ), f"{path} importa {module}"
             else:
-                assert _top_level(module) in sys.stdlib_module_names, (
+                allowed = sys.stdlib_module_names | OUTPUT_DRIVERS
+                assert _top_level(module) in allowed, (
                     f"{path} importa una dependencia no permitida: {module}"
                 )
 

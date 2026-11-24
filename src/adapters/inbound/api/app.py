@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from src.adapters.inbound.api.schemas import (
     ActiveIncidentsSummaryResponse,
     CreateIncidentRequest,
+    HealthResponse,
     IncidentCreatedResponse,
     IncidentDetailResponse,
     ProblemDetail,
@@ -31,6 +32,7 @@ SUMMARY_PATH = "/api/v1/incidents/summary"
 CREATE_PATH = "/api/v1/incidents"
 SLA_PATH = "/api/v1/incidents/{incident_id}/sla"
 INCIDENT_PATH = "/api/v1/incidents/{incident_id}"
+HEALTH_PATH = "/health"
 
 PROBLEM_VALIDATION = "urn:incidentops:problem:validation-error"
 PROBLEM_MALFORMED_JSON = "urn:incidentops:problem:malformed-json"
@@ -127,6 +129,30 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
         body = IncidentCreatedResponse(**result).model_dump()
         return JSONResponse(
             status_code=status.HTTP_201_CREATED,
+            content=body,
+            media_type="application/json; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get(
+        HEALTH_PATH,
+        response_model=HealthResponse,
+        status_code=status.HTTP_200_OK,
+        summary="Chequeo de salud de conectividad del motor de persistencia",
+    )
+    def check_health() -> JSONResponse:
+        """Telemetría operativa: SELECT 1 en vivo por consulta, sin caché."""
+        if incident_service.check_health():
+            body = HealthResponse(status="ok", database="connected").model_dump()
+            return JSONResponse(
+                status_code=status.HTTP_200_OK,
+                content=body,
+                media_type="application/json; charset=utf-8",
+                headers={"Cache-Control": "no-store"},
+            )
+        body = HealthResponse(status="error", database="unavailable").model_dump()
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             content=body,
             media_type="application/json; charset=utf-8",
             headers={"Cache-Control": "no-store"},

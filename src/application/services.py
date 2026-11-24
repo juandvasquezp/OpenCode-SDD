@@ -256,6 +256,14 @@ class IncidentService:
             "requires_escalation": evaluation.requires_escalation,
         }
 
+    def check_health(self) -> bool:
+        """Verifica en vivo la conectividad del almacén activo (sin caché, FR-005)."""
+        if self.repository is None:
+            raise RepositoryNotConfiguredError(
+                "El chequeo de salud requiere un repositorio: inyecta IncidentRepositoryPort."
+            )
+        return self.repository.check_health()
+
     def get_incident_lifecycle(self, incident_id: str) -> Dict[str, Any]:
         """Devuelve el ciclo de vida de un incidente registrado por identificador."""
         clean_incident_id = incident_id.strip() if incident_id else ""

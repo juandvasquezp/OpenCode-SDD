@@ -1,20 +1,3 @@
-<!--
-Sync Impact Report (material temporal de revisión; eliminar antes de commit).
-
-- Cambio de versión: scaffold sin versión (placeholders intactos) → 1.0.0.
-- Principios modificados: ninguno (no existían principios ratificados previos).
-- Principios añadidos: I. Dominio Determinista Único; II. Arquitectura Hexagonal Estricta;
-  III. Gobernanza de Herramientas; IV. Verificación Estática de Fronteras;
-  V. Pruebas BDD Obligatorias.
-- Secciones añadidas: Reglas de Frontera y Persistencia; Flujo de Desarrollo y
-  Definition of Done; Gobernanza.
-- Secciones eliminadas: ninguna.
-- TODOs diferidos: ninguno (todas las fechas y valores son conocidos).
-- Fuentes: docs/constitution.md (Propuesto, 2026-11-23), docs/adr/003-arquitectura-hexagonal.md,
-  docs/adr/001-optimizacion-consulta-incidentes.md (restricciones de persistencia) e input del
-  equipo (Ruff como verificación estática; selección de adaptador outbound vía DATABASE_URL).
--->
-
 # Constitución de IncidentOps
 
 - **Ámbito**: todo el repositorio (`src/`, `tests/`, `docs/`, configuración).
@@ -70,9 +53,14 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
   que las introduce.
 - REST: FastAPI + Pydantic v2. CLI: Typer. No se adoptan frameworks alternativos para las mismas
   funciones.
-- Persistencia: `sqlite3` de la biblioteca estándar, sin ORMs ni capas de abstracción pesadas
-  (restricciones de ADR-001), hasta emitir un ADR específico para otro motor. El acceso a datos
-  vive en `src/adapters/outbound/` y se oculta tras un puerto.
+- Persistencia dual SQLite/PostgreSQL, **sin ORMs ni capas de abstracción pesadas**. SQLite
+  (`sqlite3` de la biblioteca estándar) es el motor de desarrollo local y de las pruebas rápidas;
+  PostgreSQL vía `psycopg[binary]`, con SQL parametrizado, es el motor del runtime de producción
+  en contenedores. El adaptador activo se selecciona con `DATABASE_URL` (default
+  `sqlite:///:memory:`). Los timestamps se serializan en ISO 8601 sobre columnas `TEXT` para
+  conservar la paridad temporal entre motores. El acceso a datos vive en `src/adapters/outbound/`
+  y se oculta tras un puerto. ADR-004 habilita el motor nuevo y reemplaza parcialmente la
+  restricción de solo-`sqlite3` de ADR-001; la prohibición de ORMs de ADR-001 sigue vigente.
 
 ### IV. Verificación Estática de Fronteras
 
@@ -99,6 +87,11 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
 - Toda interfaz (REST, CLI, futuro MCP) expone el mismo comportamiento observable; solo cambian
   serialización, códigos de salida y formato de error. `IncidentService` es el único punto de
   validación de entrada: HTTP y CLI no replican reglas.
+- Los adaptadores de salida mantienen paridad permanente (ADR-004): mismo esquema, consultas
+  semánticamente equivalentes y misma semántica de errores; solo cambia el marcador según el
+  driver (`?` en SQLite, `%s` en PostgreSQL). Los timestamps se almacenan como ISO 8601 en
+  columnas `TEXT` en ambos motores; el dominio (`normalize_timestamps`) sigue siendo el único
+  dueño de la convención naive/aware.
 - Tabla normativa de SLA (ADR-002), única y vigente:
 
   | Severidad | Resolución máxima | Cobertura       |
@@ -151,4 +144,4 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
 - Revisión de cumplimiento: cada cambio verifica Ruff, la suite `pytest` y la prueba de
   arquitectura antes de darse por terminado. La guía operativa de runtime vive en `AGENTS.md`.
 
-**Versión**: 1.0.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-11-23
+**Versión**: 1.1.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-11-24

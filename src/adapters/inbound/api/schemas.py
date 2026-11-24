@@ -107,6 +107,13 @@ class ActiveIncidentsSummaryResponse(BaseModel):
     incidents: List[ActiveIncidentItem] = Field(default_factory=list)
 
 
+class HealthResponse(BaseModel):
+    """Cuerpo del chequeo de salud de conectividad (GET /health y CLI health)."""
+
+    status: str
+    database: str
+
+
 class ProblemError(BaseModel):
     """Detalle de un campo inválido dentro de un problema RFC 9457."""
 

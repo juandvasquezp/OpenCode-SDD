@@ -4,4 +4,6 @@ extend = "../../../pyproject.toml"
 
 [lint.flake8-tidy-imports.banned-api]
 "sqlite3".msg = "La persistencia vive en src/adapters/outbound (constitución, Principio II)."
+"psycopg".msg = "La persistencia vive en src/adapters/outbound (constitución, Principio II)."
 "src.adapters.outbound.sqlite_repository".msg = "Accede al repositorio solo vía src.adapters.outbound.factory."
+"src.adapters.outbound.postgres_repository".msg = "Accede al repositorio solo vía src.adapters.outbound.factory."
