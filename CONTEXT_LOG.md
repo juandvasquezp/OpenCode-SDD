@@ -587,23 +587,23 @@ Completa la tabla con los resultados obtenidos al auditar los símbolos con `uv 
 
 | Estrategia de Recolección de Contexto | Alcance (Archivos / Nodos) | Caracteres Totales | Tokens (`tiktoken o200k_base`) | % de Reducción vs. Fuerza Bruta |
 | :--- | :--- | :---: | :---: | :---: |
-| **1. Fuerza Bruta (`glob` + `read` todo)** | Todos los archivos del proyecto (9 archivos) | 52,711 | 13,193 | 0% (Línea base) |
-| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (4 archivos) | 29,365 | 7,026 | 46.7% |
-| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 4,861 | 1,196 | **90.9%** |
+| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (22 archivos) | 68,778 | 16,945 | 0% (Línea base) |
+| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (6 archivos) | 30,438 | 7,302 | 56.9% |
+| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 4,917 | 1,204 | **92.9%** |
 
 **Símbolo `classify_incident_report`** (usado en los Pasos 1.2 y 1.3):
 
 | Estrategia de Recolección de Contexto | Alcance (Archivos / Nodos) | Caracteres Totales | Tokens (`tiktoken o200k_base`) | % de Reducción vs. Fuerza Bruta |
 | :--- | :--- | :---: | :---: | :---: |
-| **1. Fuerza Bruta (`glob` + `read` todo)** | Todos los archivos del proyecto (9 archivos) | 52,711 | 13,193 | 0% (Línea base) |
-| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (2 archivos) | 12,081 | 2,880 | 78.2% |
-| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 3,528 | 889 | **93.3%** |
+| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (22 archivos) | 68,778 | 16,945 | 0% (Línea base) |
+| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (5 archivos) | 14,872 | 3,544 | 79.1% |
+| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 3,731 | 936 | **94.5%** |
 
 **Análisis de ahorro en mis prompts reales:**
 
-- En el **Paso 1** pegué el bloque LSP de `classify_incident_report` (889 tokens) en **4 ocasiones** (3 sesiones de Self-Consistency + 1 prompt de refactorización): ~12,300 tokens ahorrados por uso frente a la fuerza bruta → **~49,200 tokens ahorrados**.
-- En el **Paso 2** pegué el bloque LSP de `evaluate_sla_status` (1,196 tokens) en **3 ocasiones** (Chat 1 de exploración, Chat 2 para el ADR, y el prompt de refactorización): ~12,000 tokens ahorrados por uso → **~36,000 tokens ahorrados**.
-- Nota: las mediciones reflejan el código *ya refactorizado*; por eso el nivel `grep` de `evaluate_sla_status` arrastra 4 archivos (`sla_calculator.py` creció con el harness de verificación), mientras que el bloque LSP se mantiene pequeño porque solo extrae definición + tipos + referencias.
+- En el **Paso 1** pegué el bloque LSP de `classify_incident_report` (936 tokens) en **4 ocasiones** (3 sesiones de Self-Consistency + 1 prompt de refactorización): ~16,000 tokens ahorrados por uso frente a la fuerza bruta → **~64,000 tokens ahorrados**.
+- En el **Paso 2** pegué el bloque LSP de `evaluate_sla_status` (1,204 tokens) en **3 ocasiones** (Chat 1 de exploración, Chat 2 para el ADR, y el prompt de refactorización): ~15,700 tokens ahorrados por uso → **~47,200 tokens ahorrados**.
+- Nota: las mediciones se re-ejecutaron tras la migración a `src/domain/`; el nivel `grep` de `evaluate_sla_status` arrastra 6 archivos (dominio, shims, el repositorio legado y el propio auditor), mientras que el bloque LSP se mantiene pequeño porque solo extrae definición + tipos + referencias.
 
 ### 4.2 Comparación de Formatos de Serialización (`--compare-formats`)
 Registra los tokens medidos con `tiktoken` para los 10 incidentes en JSON indentado, JSON compacto, YAML y CSV, y explica qué formato elegirías al inyectar datos tabulares o logs largos en la ventana de contexto.
