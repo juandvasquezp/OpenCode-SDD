@@ -32,10 +32,10 @@ tests se escriben primero y fallan antes de implementar.
 
 **Purpose**: Configuración de análisis estático de fronteras (Principio IV; research D6).
 
-- [ ] T001 Añadir `[tool.ruff]` (`src = ["src"]`) y `[tool.ruff.lint]` (`select = ["E4", "E7", "E9", "F", "TID"]`, `ban-relative-imports = "parents"`) en `pyproject.toml`
-- [ ] T002 [P] Crear `src/domain/ruff.toml` con `extend` hacia `pyproject.toml` y `TID251` (`banned-api`): `fastapi`, `typer`, `sqlite3`, `tiktoken`, `src.adapters`, `src.application`
-- [ ] T003 [P] Crear `src/application/ruff.toml` con `extend` hacia `pyproject.toml` y `TID251`: `fastapi`, `typer`, `sqlite3`, `tiktoken`, `src.adapters`
-- [ ] T004 [P] Crear `src/adapters/inbound/ruff.toml` con `extend` hacia `pyproject.toml` y `TID251`: `sqlite3` y los módulos concretos de `src.adapters.outbound` (accesibles solo vía `src.adapters.outbound.factory`)
+- [x] T001 Añadir `[tool.ruff]` (`src = ["src"]`) y `[tool.ruff.lint]` (`select = ["E4", "E7", "E9", "F", "TID"]`, `ban-relative-imports = "parents"`) en `pyproject.toml`
+- [x] T002 [P] Crear `src/domain/ruff.toml` con `extend` hacia `pyproject.toml` y `TID251` (`banned-api`): `fastapi`, `typer`, `sqlite3`, `tiktoken`, `src.adapters`, `src.application`
+- [x] T003 [P] Crear `src/application/ruff.toml` con `extend` hacia `pyproject.toml` y `TID251`: `fastapi`, `typer`, `sqlite3`, `tiktoken`, `src.adapters`
+- [x] T004 [P] Crear `src/adapters/inbound/ruff.toml` con `extend` hacia `pyproject.toml` y `TID251`: `sqlite3` y los módulos concretos de `src.adapters.outbound` (accesibles solo vía `src.adapters.outbound.factory`)
 
 **Checkpoint**: `uv run ruff check src/` en verde con la configuración jerárquica.
 
@@ -48,13 +48,13 @@ cuatro historias observan (research D1–D5).
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T005 Crear `src/application/ports.py` con `IncidentRepositoryPort` (`typing.Protocol`, `@runtime_checkable`) declarando `save_incident`, `get_incident`, `find_open_duplicates`, `list_active_incidents` y `check_health` (research D4)
-- [ ] T006 Crear `src/adapters/outbound/sqlite_repository.py` (y `src/adapters/outbound/__init__.py`) con `SQLiteIncidentRepository`: esquema `incidents` según `data-model.md` — `incidents.incident_id` (PK, ≤64), `incidents.title`, `incidents.component` (texto libre), `incidents.severity` (CHECK P0–P3), `incidents.status` (CHECK OPEN/IN_PROGRESS/ESCALATION_REQUIRED/RESOLVED, mayúsculas), `incidents.created_at`/`incidents.resolved_at` (ISO 8601), `incidents.duplicate_group_key` (base de H003) — con índice compuesto `(component, status)`, sin tabla `sla_policies`, consultas parametrizadas `?` y los cinco métodos del puerto; `list_active_incidents` usa la Opción A de ADR-001: `WHERE status IN ('OPEN','IN_PROGRESS','ESCALATION_REQUIRED')` y `LOWER(component) = LOWER(?)` solo con filtro
-- [ ] T007 Crear `src/adapters/outbound/factory.py` con `create_repository()` que parsea `DATABASE_URL` (`sqlite:///:memory:` default; `sqlite:///<ruta>` para archivo; esquema desconocido → error explícito) y devuelve `SQLiteIncidentRepository`
-- [ ] T008 Extender `src/application/services.py`: constructor `IncidentService(repository: IncidentRepositoryPort | None = None)` y `get_active_incidents_summary(component_filter, reference_time)` — valida `component_filter` vacío/solo espacios con `ValidationError("component", ...)` (data-model: filtro insensible a mayúsculas delegado al repositorio), acepta `reference_time` como cadena ISO 8601, `datetime` o `None` y valida el formato de la cadena con `ValidationError("reference_time", "debe estar en formato ISO 8601")` vía `datetime.fromisoformat` (stdlib; la validación vive solo en el caso de uso, FR-009), resuelve `reference_time=None` con `datetime.now()` en la capa de aplicación (research D3), exige repositorio (error explícito si falta), evalúa SLA solo con `evaluate_sla_status`, calcula `total_active`/`breached_count` sobre el subconjunto y ordena el detalle por severidad P0→P3 y antigüedad
-- [ ] T009 [P] Extender `tests/conftest.py` con fixtures de almacenamiento aislado: repositorio `:memory:` vía `create_repository()`, `IncidentService(repository=...)` y siembra de incidentes de prueba
-- [ ] T010 [P] Crear `tests/test_spec_002_summary.py` con la verificación de cumplimiento de `IncidentRepositoryPort` sobre `SQLiteIncidentRepository` (`isinstance` con `Protocol` `@runtime_checkable`)
-- [ ] T011 [P] Extender `tests/test_architecture.py` con las reglas de `src/adapters/outbound/`: sin frameworks de transporte (fastapi/typer), implementa `IncidentRepositoryPort`, e inbound sin imports directos de módulos concretos de outbound (solo `src.adapters.outbound.factory`)
+- [x] T005 Crear `src/application/ports.py` con `IncidentRepositoryPort` (`typing.Protocol`, `@runtime_checkable`) declarando `save_incident`, `get_incident`, `find_open_duplicates`, `list_active_incidents` y `check_health` (research D4)
+- [x] T006 Crear `src/adapters/outbound/sqlite_repository.py` (y `src/adapters/outbound/__init__.py`) con `SQLiteIncidentRepository`: esquema `incidents` según `data-model.md` — `incidents.incident_id` (PK, ≤64), `incidents.title`, `incidents.component` (texto libre), `incidents.severity` (CHECK P0–P3), `incidents.status` (CHECK OPEN/IN_PROGRESS/ESCALATION_REQUIRED/RESOLVED, mayúsculas), `incidents.created_at`/`incidents.resolved_at` (ISO 8601), `incidents.duplicate_group_key` (base de H003) — con índice compuesto `(component, status)`, sin tabla `sla_policies`, consultas parametrizadas `?` y los cinco métodos del puerto; `list_active_incidents` usa la Opción A de ADR-001: `WHERE status IN ('OPEN','IN_PROGRESS','ESCALATION_REQUIRED')` y `LOWER(component) = LOWER(?)` solo con filtro
+- [x] T007 Crear `src/adapters/outbound/factory.py` con `create_repository()` que parsea `DATABASE_URL` (`sqlite:///:memory:` default; `sqlite:///<ruta>` para archivo; esquema desconocido → error explícito) y devuelve `SQLiteIncidentRepository`
+- [x] T008 Extender `src/application/services.py`: constructor `IncidentService(repository: IncidentRepositoryPort | None = None)` y `get_active_incidents_summary(component_filter, reference_time)` — valida `component_filter` vacío/solo espacios con `ValidationError("component", ...)` (data-model: filtro insensible a mayúsculas delegado al repositorio), acepta `reference_time` como cadena ISO 8601, `datetime` o `None` y valida el formato de la cadena con `ValidationError("reference_time", "debe estar en formato ISO 8601")` vía `datetime.fromisoformat` (stdlib; la validación vive solo en el caso de uso, FR-009), resuelve `reference_time=None` con `datetime.now()` en la capa de aplicación (research D3), exige repositorio (error explícito si falta), evalúa SLA solo con `evaluate_sla_status`, calcula `total_active`/`breached_count` sobre el subconjunto y ordena el detalle por severidad P0→P3 y antigüedad
+- [x] T009 [P] Extender `tests/conftest.py` con fixtures de almacenamiento aislado: repositorio `:memory:` vía `create_repository()`, `IncidentService(repository=...)` y siembra de incidentes de prueba
+- [x] T010 [P] Crear `tests/test_spec_002_summary.py` con la verificación de cumplimiento de `IncidentRepositoryPort` sobre `SQLiteIncidentRepository` (`isinstance` con `Protocol` `@runtime_checkable`)
+- [x] T011 [P] Extender `tests/test_architecture.py` con las reglas de `src/adapters/outbound/`: sin frameworks de transporte (fastapi/typer), implementa `IncidentRepositoryPort`, e inbound sin imports directos de módulos concretos de outbound (solo `src.adapters.outbound.factory`)
 
 **Checkpoint**: Foundation ready — user story implementation can now begin in parallel.
 
@@ -76,13 +76,13 @@ inválido responde 422.
 
 > **NOTE**: Write these tests FIRST, ensure they FAIL before implementation
 
-- [ ] T012 [P] [US1] Escribir `test_bdd_resumen_global_excluyendo_resueltos` en `tests/test_spec_002_summary.py`: dado un almacén con incidentes en `OPEN`, `IN_PROGRESS`, `ESCALATION_REQUIRED` y `RESOLVED`, al consultar el resumen sin filtro, el total activo cuenta solo los tres estados activos y ningún `RESOLVED` aparece (TestClient)
-- [ ] T013 [P] [US1] Escribir `test_bdd_caso_vacio_responde_con_ceros` en `tests/test_spec_002_summary.py`: dado un almacén sin incidentes activos, la consulta responde `200 OK` con `total_active=0`, `breached_count=0`, `incidents=[]` (TestClient)
+- [x] T012 [P] [US1] Escribir `test_bdd_resumen_global_excluyendo_resueltos` en `tests/test_spec_002_summary.py`: dado un almacén con incidentes en `OPEN`, `IN_PROGRESS`, `ESCALATION_REQUIRED` y `RESOLVED`, al consultar el resumen sin filtro, el total activo cuenta solo los tres estados activos y ningún `RESOLVED` aparece (TestClient)
+- [x] T013 [P] [US1] Escribir `test_bdd_caso_vacio_responde_con_ceros` en `tests/test_spec_002_summary.py`: dado un almacén sin incidentes activos, la consulta responde `200 OK` con `total_active=0`, `breached_count=0`, `incidents=[]` (TestClient)
 
 ### Implementation for User Story 1
 
-- [ ] T014 [US1] Añadir `ActiveIncidentItem` y `ActiveIncidentsSummaryResponse` en `src/adapters/inbound/api/schemas.py` según `data-model.md` — `ActiveIncidentItem.incident_id`, `.title`, `.component`, `.severity` (P0–P3), `.status` (estados activos), `.elapsed_minutes` (int), `.requires_escalation` (bool); `ActiveIncidentsSummaryResponse.total_active`, `.breached_count`, `.incidents` (contrato: `contracts/http.md`)
-- [ ] T015 [US1] Implementar `GET /api/v1/incidents/summary` en `src/adapters/inbound/api/app.py`: construye `IncidentService(repository=create_repository())`, expone el query parameter opcional `reference_time` (cadena ISO 8601) pasándolo al caso de uso (FR-011; contrato: `contracts/http.md`), mapea el resultado del caso de uso a los esquemas de T014 y traduce `ValidationError` a `422` `application/problem+json` (mismo formato que el endpoint de triaje)
+- [x] T014 [US1] Añadir `ActiveIncidentItem` y `ActiveIncidentsSummaryResponse` en `src/adapters/inbound/api/schemas.py` según `data-model.md` — `ActiveIncidentItem.incident_id`, `.title`, `.component`, `.severity` (P0–P3), `.status` (estados activos), `.elapsed_minutes` (int), `.requires_escalation` (bool); `ActiveIncidentsSummaryResponse.total_active`, `.breached_count`, `.incidents` (contrato: `contracts/http.md`)
+- [x] T015 [US1] Implementar `GET /api/v1/incidents/summary` en `src/adapters/inbound/api/app.py`: construye `IncidentService(repository=create_repository())`, expone el query parameter opcional `reference_time` (cadena ISO 8601) pasándolo al caso de uso (FR-011; contrato: `contracts/http.md`), mapea el resultado del caso de uso a los esquemas de T014 y traduce `ValidationError` a `422` `application/problem+json` (mismo formato que el endpoint de triaje)
 
 **Checkpoint**: User Story 1 fully functional — MVP desplegable (resumen global por HTTP).
 
@@ -103,13 +103,13 @@ más reciente.
 
 > **NOTE**: Write these tests FIRST, ensure they FAIL before implementation
 
-- [ ] T016 [P] [US2] Añadir a `tests/conftest.py` una fixture de siembra variada: severidades P0–P3, los tres estados activos, marcas de referencia alrededor del umbral del 75 % y del máximo de resolución, e incidentes `RESOLVED` de control
-- [ ] T017 [P] [US2] Escribir `test_bdd_escalamiento_preventivo_al_75_por_ciento` y `test_bdd_incumplimiento_estricto` en `tests/test_spec_002_summary.py`: un incidente en el umbral sin incumplir requiere escalamiento; uno con `elapsed_minutes` igual al máximo NO está incumplido (se marca al superarlo)
-- [ ] T018 [P] [US2] Escribir `test_bdd_minutos_por_cobertura_y_orden` en `tests/test_spec_002_summary.py`: P0/P1 consumen SLA 24x7 (reloj), P2/P3 solo hábiles L–V 08:00–18:00, y el detalle llega ordenado por severidad y antigüedad (TestClient)
+- [x] T016 [P] [US2] Añadir a `tests/conftest.py` una fixture de siembra variada: severidades P0–P3, los tres estados activos, marcas de referencia alrededor del umbral del 75 % y del máximo de resolución, e incidentes `RESOLVED` de control
+- [x] T017 [P] [US2] Escribir `test_bdd_escalamiento_preventivo_al_75_por_ciento` y `test_bdd_incumplimiento_estricto` en `tests/test_spec_002_summary.py`: un incidente en el umbral sin incumplir requiere escalamiento; uno con `elapsed_minutes` igual al máximo NO está incumplido (se marca al superarlo)
+- [x] T018 [P] [US2] Escribir `test_bdd_minutos_por_cobertura_y_orden` en `tests/test_spec_002_summary.py`: P0/P1 consumen SLA 24x7 (reloj), P2/P3 solo hábiles L–V 08:00–18:00, y el detalle llega ordenado por severidad y antigüedad (TestClient)
 
 ### Implementation for User Story 2
 
-- [ ] T019 [US2] Dejar en verde los tests T016–T018 ajustando, si revelan desviaciones, el mapeo `SLAEvaluation`→`ActiveIncidentItem` en `src/adapters/inbound/api/schemas.py`/`src/adapters/inbound/api/app.py` o el cálculo/orden en `src/application/services.py` (la semántica canónica vive en `src/domain/sla_calculator.py`: no duplicarla)
+- [x] T019 [US2] Dejar en verde los tests T016–T018 ajustando, si revelan desviaciones, el mapeo `SLAEvaluation`→`ActiveIncidentItem` en `src/adapters/inbound/api/schemas.py`/`src/adapters/inbound/api/app.py` o el cálculo/orden en `src/application/services.py` (la semántica canónica vive en `src/domain/sla_calculator.py`: no duplicarla)
 
 **Checkpoint**: User Stories 1 y 2 funcionan de forma independiente.
 
@@ -129,12 +129,12 @@ filtro vacío → `422`.
 
 > **NOTE**: Write these tests FIRST, ensure they FAIL before implementation
 
-- [ ] T020 [P] [US3] Escribir `test_bdd_resumen_filtrado_por_componente` en `tests/test_spec_002_summary.py`: dado incidentes activos de varios componentes, al filtrar por uno, el detalle solo contiene incidentes de ese componente y los totales corresponden al subconjunto (TestClient)
-- [ ] T021 [P] [US3] Escribir `test_bdd_filtro_insensible_y_validacion` en `tests/test_spec_002_summary.py`: `DATABASE` coincide con `database`; sin coincidencias → 200 con ceros; filtro vacío/solo espacios → 422 `application/problem+json`; `reference_time` con formato no ISO 8601 → 422 `application/problem+json` identificando el campo (TestClient)
+- [x] T020 [P] [US3] Escribir `test_bdd_resumen_filtrado_por_componente` en `tests/test_spec_002_summary.py`: dado incidentes activos de varios componentes, al filtrar por uno, el detalle solo contiene incidentes de ese componente y los totales corresponden al subconjunto (TestClient)
+- [x] T021 [P] [US3] Escribir `test_bdd_filtro_insensible_y_validacion` en `tests/test_spec_002_summary.py`: `DATABASE` coincide con `database`; sin coincidencias → 200 con ceros; filtro vacío/solo espacios → 422 `application/problem+json`; `reference_time` con formato no ISO 8601 → 422 `application/problem+json` identificando el campo (TestClient)
 
 ### Implementation for User Story 3
 
-- [ ] T022 [US3] Exponer el query parameter opcional `component` en `GET /api/v1/incidents/summary` de `src/adapters/inbound/api/app.py`, pasándolo al caso de uso y traduciendo su `ValidationError` a 422 (la comparación insensible vive en el repositorio, T006; el adaptador no replica reglas)
+- [x] T022 [US3] Exponer el query parameter opcional `component` en `GET /api/v1/incidents/summary` de `src/adapters/inbound/api/app.py`, pasándolo al caso de uso y traduciendo su `ValidationError` a 422 (la comparación insensible vive en el repositorio, T006; el adaptador no replica reglas)
 
 **Checkpoint**: User Stories 1–3 funcionan de forma independiente.
 
@@ -153,12 +153,12 @@ cuerpo de `GET /api/v1/incidents/summary` para el mismo almacén, filtro y `refe
 
 > **NOTE**: Write these tests FIRST, ensure they FAIL before implementation
 
-- [ ] T023 [P] [US4] Escribir `test_bdd_consulta_equivalente_por_cli` en `tests/test_spec_002_summary.py`: dado el mismo almacén y `reference_time`, la CLI (`CliRunner`) imprime exactamente los mismos totales y detalle que HTTP (TestClient), comparando cuerpo a cuerpo (paridad SC-002)
-- [ ] T024 [P] [US4] Escribir `test_cli_errores_y_formato` en `tests/test_spec_002_summary.py`: salida exit 0 en una línea JSON; `--component` vacío → exit 1 con `error: component: ...` en `stderr`; `--reference-time` con formato no ISO 8601 → exit 1 con `error: reference_time: ...` en `stderr` (CliRunner)
+- [x] T023 [P] [US4] Escribir `test_bdd_consulta_equivalente_por_cli` en `tests/test_spec_002_summary.py`: dado el mismo almacén y `reference_time`, la CLI (`CliRunner`) imprime exactamente los mismos totales y detalle que HTTP (TestClient), comparando cuerpo a cuerpo (paridad SC-002)
+- [x] T024 [P] [US4] Escribir `test_cli_errores_y_formato` en `tests/test_spec_002_summary.py`: salida exit 0 en una línea JSON; `--component` vacío → exit 1 con `error: component: ...` en `stderr`; `--reference-time` con formato no ISO 8601 → exit 1 con `error: reference_time: ...` en `stderr` (CliRunner)
 
 ### Implementation for User Story 4
 
-- [ ] T025 [US4] Implementar el subcomando `summary` con opciones `--component` y `--reference-time` (ISO 8601) en `src/adapters/inbound/cli.py`: construye `IncidentService(repository=create_repository())`, imprime el JSON en una línea en `stdout` y traduce `ValidationError` a `stderr` con exit 1 (contrato: `contracts/cli.md`)
+- [x] T025 [US4] Implementar el subcomando `summary` con opciones `--component` y `--reference-time` (ISO 8601) en `src/adapters/inbound/cli.py`: construye `IncidentService(repository=create_repository())`, imprime el JSON en una línea en `stdout` y traduce `ValidationError` a `stderr` con exit 1 (contrato: `contracts/cli.md`)
 
 **Checkpoint**: Las cuatro historias funcionan de forma independiente; paridad completa.
 
@@ -168,12 +168,12 @@ cuerpo de `GET /api/v1/incidents/summary` para el mismo almacén, filtro y `refe
 
 **Purpose**: Gobernanza documental y Definition of Done (research D8; constitución §3).
 
-- [ ] T026 [P] Pasar ADR-001 de Propuesto a **Aceptado** en `docs/adr/001-optimizacion-consulta-incidentes.md`, con nota de que la optimización aterriza en `src/adapters/outbound/sqlite_repository.py` y el módulo legado queda congelado con su deuda documentada
-- [ ] T027 [P] Actualizar `AGENTS.md`: comando `summary` de la CLI, endpoint `GET /api/v1/incidents/summary`, `DATABASE_URL` y la configuración Ruff jerárquica
-- [ ] T028 Re-ejecutar `uv run python -m src.context_audit` y actualizar las tablas de tokens de `CONTEXT_LOG.md` (cambiaron `src/` y `docs/adr/`)
-- [ ] T029 Escribir `test_rendimiento_resumen_10_mil_incidentes` en `tests/test_spec_002_summary.py`: siembra 10.000 incidentes en `:memory:` (mezcla de estados y componentes) y verifica que `get_active_incidents_summary` responde en menos de 2 segundos (SC-004), con y sin filtro por componente
-- [ ] T030 Ejecutar la validación end-to-end de `specs/002-active-incidents-summary/quickstart.md` (suite, Ruff, prueba de arquitectura, smoke CLI y HTTP)
-- [ ] T031 Verificar el Definition of Done completo: `uv run pytest` en verde, `uv run ruff check src/` en verde, `tests/test_architecture.py` en verde, ADR y constitución ciertos
+- [x] T026 [P] Pasar ADR-001 de Propuesto a **Aceptado** en `docs/adr/001-optimizacion-consulta-incidentes.md`, con nota de que la optimización aterriza en `src/adapters/outbound/sqlite_repository.py` y el módulo legado queda congelado con su deuda documentada
+- [x] T027 [P] Actualizar `AGENTS.md`: comando `summary` de la CLI, endpoint `GET /api/v1/incidents/summary`, `DATABASE_URL` y la configuración Ruff jerárquica
+- [x] T028 Re-ejecutar `uv run python -m src.context_audit` y actualizar las tablas de tokens de `CONTEXT_LOG.md` (cambiaron `src/` y `docs/adr/`)
+- [x] T029 Escribir `test_rendimiento_resumen_10_mil_incidentes` en `tests/test_spec_002_summary.py`: siembra 10.000 incidentes en `:memory:` (mezcla de estados y componentes) y verifica que `get_active_incidents_summary` responde en menos de 2 segundos (SC-004), con y sin filtro por componente
+- [x] T030 Ejecutar la validación end-to-end de `specs/002-active-incidents-summary/quickstart.md` (suite, Ruff, prueba de arquitectura, smoke CLI y HTTP)
+- [x] T031 Verificar el Definition of Done completo: `uv run pytest` en verde, `uv run ruff check src/` en verde, `tests/test_architecture.py` en verde, ADR y constitución ciertos
 
 ---
 

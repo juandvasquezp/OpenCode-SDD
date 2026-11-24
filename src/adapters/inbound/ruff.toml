@@ -1,0 +1,7 @@
+# Frontera de los adaptadores primarios: traducen y serializan; la persistencia
+# se obtiene solo vía src.adapters.outbound.factory (skill hexagonal, constitución Principio II).
+extend = "../../../pyproject.toml"
+
+[lint.flake8-tidy-imports.banned-api]
+"sqlite3".msg = "La persistencia vive en src/adapters/outbound (constitución, Principio II)."
+"src.adapters.outbound.sqlite_repository".msg = "Accede al repositorio solo vía src.adapters.outbound.factory."

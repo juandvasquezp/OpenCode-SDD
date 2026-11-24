@@ -1,9 +1,17 @@
 # ADR-001: Optimización de la consulta de incidentes activos (eliminación del anti-patrón N+1)
 
-* **Estado**: Propuesto
+* **Estado**: Aceptado
 * **Fecha**: 2026-11-23
 * **Autor(es)**: Equipo de Ingeniería IncidentOps
-* **Componentes Afectados**: [`src/incident_repository.py`]
+* **Componentes Afectados**: [`src/incident_repository.py`, `src/adapters/outbound/sqlite_repository.py`]
+
+> **Nota de aplicación (H002, 2026-11-23)**: la optimización aquí decidida aterrizó en el nuevo
+> adaptador hexagonal `src/adapters/outbound/sqlite_repository.py` (`list_active_incidents`:
+> predicados parametrizados sobre `component` y `status`, índice compuesto
+> `(component, status)`, sin tabla `sla_policies`). El módulo legado
+> `src/incident_repository.py` permanece congelado con su deuda documentada, conforme a la
+> constitución §2: la deuda intencional se conservó en el legado y la capacidad nueva no copia
+> su lógica.
 
 ## 1. Contexto y Problema
 

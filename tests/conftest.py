@@ -1,6 +1,7 @@
 """Fixtures compartidas de las pruebas de aceptación de IncidentOps."""
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -10,8 +11,14 @@ from typer.testing import CliRunner
 
 from src.adapters.inbound.api.app import create_app
 from src.adapters.inbound.cli import create_cli
+from src.adapters.outbound.factory import create_repository
+from src.application.services import IncidentService
+from src.domain.models import Incident
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+# Lunes dentro del horario hábil: marca de referencia determinista del resumen.
+SUMMARY_REFERENCE_TIME = "2026-11-23T12:00:00"
 
 
 @pytest.fixture(scope="session")
@@ -43,3 +50,95 @@ def cli_app():
 def cli_runner() -> CliRunner:
     """Ejecutor de comandos Typer/Click."""
     return CliRunner()
+
+
+@pytest.fixture
+def repository():
+    """Repositorio SQLite en memoria aislado por prueba."""
+    return create_repository()
+
+
+@pytest.fixture
+def summary_service(repository):
+    """Caso de uso con repositorio en memoria para el resumen de activos."""
+    return IncidentService(repository=repository)
+
+
+@pytest.fixture
+def summary_client(summary_service):
+    """Cliente HTTP con el servicio del resumen inyectado."""
+    return TestClient(create_app(service=summary_service))
+
+
+@pytest.fixture
+def summary_cli_app(summary_service):
+    """Aplicación Typer con el servicio del resumen inyectado."""
+    return create_cli(service=summary_service)
+
+
+@pytest.fixture
+def seeded_repository(repository):
+    """Siembra incidentes variados: severidades P0-P3, estados activos y RESOLVED de control.
+
+    Con la marca de referencia `SUMMARY_REFERENCE_TIME` (lunes 12:00):
+    - INC-2001 (P0, 60 min): en el máximo sin incumplir, requiere escalamiento.
+    - INC-2002 (P1, 480 min): SLA incumplido (máximo 240).
+    - INC-2003 (P2, 240 min hábiles): dentro del SLA, sin escalamiento.
+    - INC-2004 (P3, 600 min hábiles): estado escalado, sin escalamiento derivado.
+    - INC-2005 (P0, RESOLVED): control excluido del resumen.
+    - INC-2006 (P2, sábado): el fin de semana no consume SLA (240 min hábiles).
+    """
+    seed = [
+        Incident(
+            incident_id="INC-2001",
+            title="Caída total del gateway de pagos",
+            component="payments-gateway",
+            severity="P0",
+            status="OPEN",
+            created_at=datetime(2026, 11, 23, 11, 0, 0),
+        ),
+        Incident(
+            incident_id="INC-2002",
+            title="Errores 502 intermitentes en pagos",
+            component="payments-gateway",
+            severity="P1",
+            status="IN_PROGRESS",
+            created_at=datetime(2026, 11, 23, 4, 0, 0),
+        ),
+        Incident(
+            incident_id="INC-2003",
+            title="Bloqueos de cuenta en el login",
+            component="auth",
+            severity="P2",
+            status="OPEN",
+            created_at=datetime(2026, 11, 23, 8, 0, 0),
+        ),
+        Incident(
+            incident_id="INC-2004",
+            title="Pool de conexiones agotado",
+            component="database-cluster",
+            severity="P3",
+            status="ESCALATION_REQUIRED",
+            created_at=datetime(2026, 11, 20, 12, 0, 0),
+        ),
+        Incident(
+            incident_id="INC-2005",
+            title="Incidente resuelto de control",
+            component="payments-gateway",
+            severity="P0",
+            status="RESOLVED",
+            created_at=datetime(2026, 11, 23, 10, 0, 0),
+            resolved_at=datetime(2026, 11, 23, 10, 30, 0),
+        ),
+        Incident(
+            incident_id="INC-2006",
+            title="Latencia de consultas pesadas",
+            component="database-cluster",
+            severity="P2",
+            status="OPEN",
+            created_at=datetime(2026, 11, 21, 10, 0, 0),
+        ),
+    ]
+    for incident in seed:
+        repository.save_incident(incident)
+    return repository

@@ -20,8 +20,21 @@ pero esa ruta no existe.
   bajar los flags para iterar rápido.
 - `uv run python -m src.adapters.inbound.cli triage --incident-id INC-1001 --raw-text "..."` —
   adaptador CLI; éxito imprime una línea JSON, errores de validación van a `stderr` con exit 1.
+- `uv run python -m src.adapters.inbound.cli summary [--component <valor>] [--reference-time <ISO 8601>]` —
+  resumen de solo lectura de incidentes activos (`OPEN`, `IN_PROGRESS`, `ESCALATION_REQUIRED`);
+  imprime una línea JSON con `total_active`, `breached_count` e `incidents`; almacén vacío o sin
+  coincidencias → ceros con exit 0.
 - `uv run uvicorn src.adapters.inbound.api.app:app --host 127.0.0.1 --port 8000` — servidor HTTP;
-  endpoint `POST /api/v1/incidents/triage`.
+  endpoints `POST /api/v1/incidents/triage` y `GET /api/v1/incidents/summary`
+  (query params opcionales `component` y `reference_time`; errores `422 application/problem+json`).
+- `uv run ruff check src/` — verificación estática de fronteras; obligatoria antes de dar un
+  cambio por terminado. Configuración jerárquica: `[tool.ruff.lint]` en `pyproject.toml`
+  (`select = ["E4", "E7", "E9", "F", "TID"]`, `ban-relative-imports = "parents"`) y
+  `ruff.toml` por capa (`src/domain/`, `src/application/`, `src/adapters/inbound/`) con
+  `TID251` (`banned-api`) por capa.
+- Persistencia: el adaptador activo se selecciona con `DATABASE_URL` (default
+  `sqlite:///:memory:`; `sqlite:///<ruta>` para archivo) vía
+  `src.adapters.outbound.factory.create_repository()`.
 
 `uv run pytest` debe estar en verde para dar un cambio por terminado. Los smoke tests `-m` se
 conservan como verificación rápida.
@@ -38,10 +51,17 @@ Usa `-m src.<modulo>`.
 - `src/domain/triage_rules.py` — reglas deterministas ordenadas (primarias + fallback); gana la
   primera que coincide. Su harness `__main__` lee `data/sample_incidents.json` con `parents[2]`.
 - `src/application/services.py` — `IncidentService.triage_incident` (stateless) y
-  `ValidationError(field, message)`; valida `strip()`, 64 caracteres de `incident_id` y
-  1..8,000 de `raw_text`, y delega en el dominio. `InvalidTriageInput` es un alias.
+  `IncidentService.get_active_incidents_summary` (requiere repositorio inyectado; resuelve
+  `reference_time=None` con el instante actual en la capa de aplicación); `ValidationError(field, message)`
+  valida `strip()`, 64 caracteres de `incident_id`, 1..8,000 de `raw_text`, filtro `component`
+  vacío y formato ISO 8601 de `reference_time`, y delega en el dominio. `InvalidTriageInput`
+  es un alias. `ports.py` declara `IncidentRepositoryPort` (`Protocol`).
+- `src/adapters/outbound/` — `sqlite_repository.py` (`SQLiteIncidentRepository`, Opción A de
+  ADR-001: `WHERE` parametrizado + índice `(component, status)`, sin tabla `sla_policies`) y
+  `factory.py` (`create_repository()` desde `DATABASE_URL`). Única capa que toca `sqlite3`.
 - `src/adapters/inbound/api/` — FastAPI: `schemas.py` (Pydantic v2) y `app.py` con
-  `create_app()`; expone `POST /api/v1/incidents/triage` y errores `application/problem+json`.
+  `create_app()`; expone `POST /api/v1/incidents/triage` y
+  `GET /api/v1/incidents/summary`, con errores `application/problem+json`.
 - `src/adapters/inbound/cli.py` — Typer: `create_cli()` y subcomando `triage`; imprime JSON en
   una línea y traduce `ValidationError` a `stderr` con exit 1.
 - `src/models.py`, `src/triage_rules.py`, `src/sla_calculator.py` — shims de compatibilidad que

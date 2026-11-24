@@ -1,0 +1,117 @@
+"""Adaptador secundario de persistencia SQLite de incidentes.
+
+Implementa la Opción A de ADR-001: filtrado SQL con predicados parametrizados
+sobre `component` y `status`, índice compuesto `(component, status)` y sin
+tabla `sla_policies` — la evaluación de SLA vive solo en el dominio
+(constitución, Principio I). El módulo legado `src/incident_repository.py`
+permanece congelado con su deuda documentada.
+"""
+
+import sqlite3
+from datetime import datetime
+from typing import List, Optional
+
+from src.application.ports import IncidentRepositoryPort
+from src.domain.models import Incident
+
+ACTIVE_STATUSES = ("OPEN", "IN_PROGRESS", "ESCALATION_REQUIRED")
+
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS incidents (
+    incident_id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    component TEXT NOT NULL,
+    severity TEXT NOT NULL CHECK (severity IN ('P0', 'P1', 'P2', 'P3')),
+    status TEXT NOT NULL CHECK (
+        status IN ('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED', 'RESOLVED')
+    ),
+    created_at TEXT NOT NULL,
+    resolved_at TEXT,
+    duplicate_group_key TEXT
+)
+"""
+
+_INDEX = (
+    "CREATE INDEX IF NOT EXISTS idx_incidents_component_status "
+    "ON incidents (component, status)"
+)
+
+_SELECT_COLUMNS = (
+    "incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key"
+)
+
+
+def _row_to_incident(row: sqlite3.Row) -> Incident:
+    """Reconstruye la entidad de dominio a partir de una fila persistida."""
+    return Incident(
+        incident_id=row["incident_id"],
+        title=row["title"],
+        component=row["component"],
+        severity=row["severity"],
+        status=row["status"],
+        created_at=datetime.fromisoformat(row["created_at"]),
+        resolved_at=datetime.fromisoformat(row["resolved_at"]) if row["resolved_at"] else None,
+    )
+
+
+class SQLiteIncidentRepository(IncidentRepositoryPort):
+    """Repositorio SQLite con consultas parametrizadas y almacenamiento configurable."""
+
+    def __init__(self, database: str = ":memory:") -> None:
+        # `check_same_thread=False`: los endpoints síncronos de FastAPI corren
+        # en un pool de hilos distinto al de creación de la aplicación.
+        self.conn = sqlite3.connect(database, check_same_thread=False)
+        self.conn.row_factory = sqlite3.Row
+        self.conn.execute(_SCHEMA)
+        self.conn.execute(_INDEX)
+        self.conn.commit()
+
+    def save_incident(self, incident: Incident, duplicate_group_key: Optional[str] = None) -> None:
+        """Inserta o reemplaza el incidente por su identificador."""
+        self.conn.execute(
+            f"INSERT OR REPLACE INTO incidents ({_SELECT_COLUMNS}) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                incident.incident_id,
+                incident.title,
+                incident.component,
+                incident.severity,
+                incident.status,
+                incident.created_at.isoformat(),
+                incident.resolved_at.isoformat() if incident.resolved_at else None,
+                duplicate_group_key,
+            ),
+        )
+        self.conn.commit()
+
+    def get_incident(self, incident_id: str) -> Optional[Incident]:
+        """Devuelve el incidente con el identificador dado, o None si no existe."""
+        row = self.conn.execute(
+            f"SELECT {_SELECT_COLUMNS} FROM incidents WHERE incident_id = ?",
+            (incident_id,),
+        ).fetchone()
+        return _row_to_incident(row) if row is not None else None
+
+    def find_open_duplicates(self, duplicate_group_key: str) -> List[Incident]:
+        """Devuelve los incidentes activos con la clave de duplicado dada (base de H003)."""
+        rows = self.conn.execute(
+            f"SELECT {_SELECT_COLUMNS} FROM incidents "
+            "WHERE duplicate_group_key = ? AND status IN (?, ?, ?)",
+            (duplicate_group_key, *ACTIVE_STATUSES),
+        ).fetchall()
+        return [_row_to_incident(row) for row in rows]
+
+    def list_active_incidents(self, component_filter: Optional[str] = None) -> List[Incident]:
+        """Devuelve los incidentes activos, con filtro opcional insensible a mayúsculas."""
+        query = f"SELECT {_SELECT_COLUMNS} FROM incidents WHERE status IN (?, ?, ?)"
+        params: List[str] = list(ACTIVE_STATUSES)
+        if component_filter is not None:
+            query += " AND LOWER(component) = LOWER(?)"
+            params.append(component_filter)
+        rows = self.conn.execute(query, params).fetchall()
+        return [_row_to_incident(row) for row in rows]
+
+    def check_health(self) -> bool:
+        """Verifica la conectividad operativa del almacén (base de H004)."""
+        return self.conn.execute("SELECT 1").fetchone() is not None

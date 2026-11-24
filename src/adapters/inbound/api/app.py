@@ -1,21 +1,24 @@
-"""Adaptador primario HTTP del triaje de IncidentOps."""
+"""Adaptador primario HTTP de IncidentOps."""
 
 from dataclasses import asdict
 from typing import List, Optional
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from src.adapters.inbound.api.schemas import (
+    ActiveIncidentsSummaryResponse,
     ProblemDetail,
     ProblemError,
     TriageRequest,
     TriageResponse,
 )
+from src.adapters.outbound.factory import create_repository
 from src.application.services import IncidentService, ValidationError
 
 TRIAGE_PATH = "/api/v1/incidents/triage"
+SUMMARY_PATH = "/api/v1/incidents/summary"
 
 PROBLEM_VALIDATION = "urn:incidentops:problem:validation-error"
 PROBLEM_MALFORMED_JSON = "urn:incidentops:problem:malformed-json"
@@ -46,7 +49,7 @@ def _problem_response(
 
 def create_app(service: Optional[IncidentService] = None) -> FastAPI:
     """Crea la aplicación FastAPI inyectando el caso de uso compartido."""
-    incident_service = service or IncidentService()
+    incident_service = service or IncidentService(repository=create_repository())
     app = FastAPI(title="IncidentOps", version="0.1.0")
 
     @app.post(
@@ -58,6 +61,34 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
     def triage_incident(payload: TriageRequest) -> JSONResponse:
         result = incident_service.triage_incident(payload.incident_id, payload.raw_text)
         body = TriageResponse(**asdict(result)).model_dump()
+        return JSONResponse(
+            status_code=status.HTTP_200_OK,
+            content=body,
+            media_type="application/json; charset=utf-8",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get(
+        SUMMARY_PATH,
+        response_model=None,
+        status_code=status.HTTP_200_OK,
+        summary="Resumen de solo lectura de incidentes activos",
+    )
+    def get_active_incidents_summary(
+        component: Optional[str] = Query(
+            default=None,
+            description="Filtro opcional por componente (coincidencia exacta, insensible a mayúsculas).",
+        ),
+        reference_time: Optional[str] = Query(
+            default=None,
+            description="Marca de referencia ISO 8601; por defecto, el instante actual.",
+        ),
+    ) -> JSONResponse:
+        summary = incident_service.get_active_incidents_summary(
+            component_filter=component,
+            reference_time=reference_time,
+        )
+        body = ActiveIncidentsSummaryResponse(**summary).model_dump()
         return JSONResponse(
             status_code=status.HTTP_200_OK,
             content=body,

@@ -1,4 +1,4 @@
-"""Adaptador primario CLI del triaje de IncidentOps."""
+"""Adaptador primario CLI de IncidentOps."""
 
 from dataclasses import asdict
 import json
@@ -6,12 +6,13 @@ from typing import Optional
 
 import typer
 
+from src.adapters.outbound.factory import create_repository
 from src.application.services import IncidentService, ValidationError
 
 
 def create_cli(service: Optional[IncidentService] = None) -> typer.Typer:
     """Crea la aplicación Typer inyectando el caso de uso compartido."""
-    incident_service = service or IncidentService()
+    incident_service = service or IncidentService(repository=create_repository())
     cli = typer.Typer(
         no_args_is_help=True,
         add_completion=False,
@@ -46,6 +47,34 @@ def create_cli(service: Optional[IncidentService] = None) -> typer.Typer:
             raise typer.Exit(code=1)
 
         typer.echo(json.dumps(asdict(result), ensure_ascii=False))
+
+    @cli.command("summary")
+    def summary(
+        component: Optional[str] = typer.Option(
+            None,
+            "--component",
+            help="Filtro opcional por componente (coincidencia exacta, insensible a mayúsculas).",
+        ),
+        reference_time: Optional[str] = typer.Option(
+            None,
+            "--reference-time",
+            help="Marca de referencia ISO 8601; por defecto, el instante actual.",
+        ),
+    ) -> None:
+        """Imprime el resumen de incidentes activos como JSON en una línea."""
+        try:
+            result = incident_service.get_active_incidents_summary(
+                component_filter=component,
+                reference_time=reference_time,
+            )
+        except ValidationError as exc:
+            typer.echo(f"error: {exc.field}: {exc.message}", err=True)
+            raise typer.Exit(code=1)
+        except Exception:
+            typer.echo("error: internal: fallo interno no controlado", err=True)
+            raise typer.Exit(code=1)
+
+        typer.echo(json.dumps(result, ensure_ascii=False))
 
     return cli
 

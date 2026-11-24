@@ -42,8 +42,32 @@ def test_application_solo_depende_del_dominio_y_de_la_stdlib() -> None:
     for path in (SRC / "application").rglob("*.py"):
         for module in _imports(path):
             if module.startswith("src."):
-                assert module.startswith("src.domain"), f"{path} importa {module}"
+                assert module.startswith(
+                    ("src.domain", "src.application")
+                ), f"{path} importa {module}"
             else:
                 assert _top_level(module) in sys.stdlib_module_names, (
                     f"{path} importa una dependencia no permitida: {module}"
                 )
+
+
+def test_outbound_solo_stdlib_dominio_y_aplicacion() -> None:
+    """`src/adapters/outbound/` no conoce frameworks de transporte ni esquemas de transporte."""
+    for path in (SRC / "adapters" / "outbound").rglob("*.py"):
+        for module in _imports(path):
+            if module.startswith("src."):
+                assert module.startswith(
+                    ("src.domain", "src.application", "src.adapters.outbound")
+                ), f"{path} importa {module}"
+            else:
+                assert _top_level(module) in sys.stdlib_module_names, (
+                    f"{path} importa una dependencia no permitida: {module}"
+                )
+
+
+def test_inbound_no_importa_repositorios_concretos() -> None:
+    """Los adaptadores inbound acceden a la persistencia solo vía factory."""
+    for path in (SRC / "adapters" / "inbound").rglob("*.py"):
+        for module in _imports(path):
+            if module.startswith("src.adapters.outbound"):
+                assert module == "src.adapters.outbound.factory", f"{path} importa {module}"
