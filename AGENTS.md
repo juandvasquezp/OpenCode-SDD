@@ -47,7 +47,8 @@ Usa `-m src.<modulo>`.
 - `src/models.py`, `src/triage_rules.py`, `src/sla_calculator.py` — shims de compatibilidad que
   reexportan desde `src/domain/`; conservan los comandos `-m` y los imports heredados.
 - `src/incident_repository.py` — SQLite heredado; importa la tabla de SLA y el evaluador desde
-  `src.domain`. Mantiene la deuda intencional de `get_active_incidents_summary`.
+  `src.domain`. Mantiene la deuda intencional de `get_active_incidents_summary`
+  (optimización diseñada en ADR-001, Propuesto).
 - `src/context_audit.py` — mide tokens con `tiktoken`; escanea recursivamente `src/**/*.py`,
   `data/*.json` y `docs/adr/*.md`.
 
