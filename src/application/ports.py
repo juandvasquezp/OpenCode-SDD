@@ -2,7 +2,13 @@
 
 from typing import List, Optional, Protocol, runtime_checkable
 
-from src.domain.models import DuplicateDetectionResult, Incident, IncidentStatus, SimilarIncidentMatch
+from src.domain.models import (
+    DuplicateDetectionResult,
+    Incident,
+    IncidentStatus,
+    SimilarIncidentMatch,
+    TriageResult,
+)
 
 
 @runtime_checkable
@@ -85,4 +91,24 @@ class DuplicateDetectorPort(Protocol):
         duplicate_group_key: str,
     ) -> DuplicateDetectionResult:
         """Decide si el reporte duplica un incidente abierto y justifica la decisión."""
+        ...
+
+
+@runtime_checkable
+class TriageClassifierPort(Protocol):
+    """Contrato de clasificación de triaje de un reporte entrante (ADR-008).
+
+    El motor de reglas del dominio es el *baseline* y el mecanismo de respaldo
+    obligatorio; un clasificador con IA que implemente este puerto puede producir
+    la clasificación enriquecida, con respaldo determinista garantizado ante
+    cualquier fallo (constitución, Principio I, enmienda ADR-008).
+    """
+
+    def classify(self, incident_id: str, raw_text: str) -> TriageResult:
+        """Clasifica un reporte y devuelve la clasificación enriquecida.
+
+        La estrategia (`heuristic`, `langgraph_agent`, `heuristic_fallback`) y
+        los incidentes similares consultados como referencia viajan en el
+        resultado, siempre dentro de los vocabularios cerrados del dominio.
+        """
         ...

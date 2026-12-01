@@ -9,6 +9,7 @@ from src.application.ports import (
     DuplicateDetectorPort,
     IncidentRepositoryPort,
     IncidentSemanticSearchPort,
+    TriageClassifierPort,
 )
 from src.domain.models import (
     DuplicateDetectionResult,
@@ -85,10 +86,22 @@ class IncidentService:
         repository: Optional[IncidentRepositoryPort] = None,
         semantic_store: Optional[IncidentSemanticSearchPort] = None,
         duplicate_detector: Optional[DuplicateDetectorPort] = None,
+        triage_classifier: Optional[TriageClassifierPort] = None,
     ) -> None:
         self.repository = repository
         self.semantic_store = semantic_store
         self.duplicate_detector = duplicate_detector
+        self.triage_classifier = triage_classifier
+
+    def _classify(self, incident_id: str, raw_text: str) -> TriageResult:
+        """Clasifica con el clasificador inyectado o con el motor de reglas del dominio.
+
+        Sin clasificador inyectado el comportamiento es exactamente el previo
+        (ADR-008: las reglas son el baseline y el fallback determinista).
+        """
+        if self.triage_classifier is not None:
+            return self.triage_classifier.classify(incident_id, raw_text)
+        return classify_incident_report(incident_id, raw_text)
 
     def triage_incident(self, incident_id: str, raw_text: str) -> TriageResult:
         """Valida la entrada y delega la clasificación en el dominio."""
@@ -110,7 +123,7 @@ class IncidentService:
                 f"no puede exceder {MAX_RAW_TEXT_LENGTH} caracteres",
             )
 
-        return classify_incident_report(clean_incident_id, clean_raw_text)
+        return self._classify(clean_incident_id, clean_raw_text)
 
     def create_incident(
         self,
@@ -152,7 +165,7 @@ class IncidentService:
         if self.repository.get_incident(final_incident_id) is not None:
             raise IncidentAlreadyExistsError(final_incident_id)
 
-        triage = classify_incident_report(final_incident_id, clean_raw_text)
+        triage = self._classify(final_incident_id, clean_raw_text)
         incident = Incident(
             incident_id=final_incident_id,
             title=clean_title,
@@ -183,6 +196,8 @@ class IncidentService:
             "created_at": incident.created_at.isoformat(),
             "is_duplicate": detection.is_duplicate,
             "duplicate_of": list(detection.duplicate_of),
+            "triage_strategy": triage.strategy,
+            "similar_incident_ids": list(triage.similar_incident_ids),
         }
 
     def search_similar_incidents(

@@ -137,6 +137,8 @@ def test_bdd_mcp_triage_clasifica_igual_que_el_servicio(
     expected = asdict(
         mcp_service.triage_incident("INC-1001", PAYMENTS_OUTAGE_RAW_TEXT)
     )
+    # H007: el dominio preserva la tupla; el transporte siempre expone lista.
+    expected["similar_incident_ids"] = list(expected["similar_incident_ids"])
     assert payload == expected
     assert payload["severity"] == "P0"
     assert mcp_service.get_active_incidents_summary()["total_active"] == 0

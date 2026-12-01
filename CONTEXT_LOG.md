@@ -587,17 +587,17 @@ Completa la tabla con los resultados obtenidos al auditar los símbolos con `uv 
 
 | Estrategia de Recolección de Contexto | Alcance (Archivos / Nodos) | Caracteres Totales | Tokens (`tiktoken o200k_base`) | % de Reducción vs. Fuerza Bruta |
 | :--- | :--- | :---: | :---: | :---: |
-| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (35 archivos) | 198,618 | 46,199 | 0% (Línea base) |
-| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (7 archivos) | 51,046 | 11,560 | 75.0% |
-| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 5,510 | 1,347 | **97.1%** |
+| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (37 archivos) | 226,175 | 52,509 | 0% (Línea base) |
+| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (7 archivos) | 52,152 | 11,824 | 77.5% |
+| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 5,854 | 1,436 | **97.3%** |
 
 **Símbolo `classify_incident_report`** (usado en los Pasos 1.2 y 1.3):
 
 | Estrategia de Recolección de Contexto | Alcance (Archivos / Nodos) | Caracteres Totales | Tokens (`tiktoken o200k_base`) | % de Reducción vs. Fuerza Bruta |
 | :--- | :--- | :---: | :---: | :---: |
-| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (35 archivos) | 198,618 | 46,199 | 0% (Línea base) |
-| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (5 archivos) | 32,791 | 7,199 | 84.4% |
-| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 4,034 | 1,015 | **97.8%** |
+| **1. Fuerza Bruta (`glob` + `read` todo)** | Archivos del alcance de la auditoría (37 archivos) | 226,175 | 52,509 | 0% (Línea base) |
+| **2. Búsqueda Textual (`grep` + `read` `.py`)** | Archivos `.py` donde aparece el símbolo (6 archivos) | 48,984 | 10,738 | 79.6% |
+| **3. Semántica vía LSP (`definition` + `references` + `hover`)** | Solo definición, tipos asociados y líneas de invocación | 4,575 | 1,152 | **97.8%** |
 
 **Análisis de ahorro en mis prompts reales:**
 
@@ -609,6 +609,8 @@ Completa la tabla con los resultados obtenidos al auditar los símbolos con `uv 
 - Nota (H004, 2026-11-24): re-medición tras el hito de runtime en contenedores con PostgreSQL — el alcance de la fuerza bruta pasa de 27 → 29 archivos (110,651 → 127,723 caracteres; 26,069 → 30,101 tokens) al sumarse `src/adapters/outbound/postgres_repository.py` y `docs/adr/004-persistencia-postgresql-y-runtime-contenedores.md`. El nivel `grep` de `evaluate_sla_status` conserva 7 archivos y sube a 10,421 tokens (crece `services.py` con `check_health`); el de `classify_incident_report` conserva 5 archivos y sube a 6,060 tokens. Los bloques LSP siguen siendo los más económicos (1,347 tokens, 95.5%; y 1,015 tokens, 96.6%).
 - Nota (H005, 2026-11-28): re-medición tras el adaptador primario MCP (ADR-005) — el alcance de la fuerza bruta pasa de 29 → 31 archivos (127,723 → 152,114 caracteres; 30,101 → 35,799 tokens) al sumarse `src/adapters/inbound/mcp_server.py` y `docs/adr/005-adaptador-mcp-sdk-oficial-stdio.md`. Los niveles `grep` y LSP no cambian: el adaptador MCP delega en `IncidentService` y no invoca directamente `evaluate_sla_status` ni `classify_incident_report`, así que los bloques LSP siguen siendo los más económicos (1,347 tokens, 96.2%; y 1,015 tokens, 97.2%).
 - Nota (H006, 2026-12-01): re-medición tras el hito de duplicados semánticos (ADR-006 y ADR-007) — el alcance de la fuerza bruta pasa de 31 → 35 archivos (152,114 → 198,618 caracteres; 35,799 → 46,199 tokens) al sumarse `src/adapters/outbound/pgvector_semantic_store.py`, `src/adapters/outbound/langgraph_duplicate_detector.py`, `docs/adr/006-busqueda-semantica-pgvector.md` y `docs/adr/007-duplicados-langgraph-llm.md`. Los dos niveles `grep` crecen porque ambos símbolos viven en módulos que ahora importan `src/domain/models.py`, donde se añadieron los dos registros congelados de la búsqueda, y porque `services.py` incorpora la detección y la indexación (10,421 → 11,560 tokens sobre 7 archivos y 6,060 → 7,199 tokens sobre 5 archivos). Los bloques LSP siguen intactos y son los más económicos (1,347 tokens, 97.1%; y 1,015 tokens, 97.8%): ni el almacén vectorial ni el grafo invocan reglas del dominio.
+- Nota (H007, 2026-12-01): re-medición tras la gobernanza del triaje agéntico (ADR-008) — el alcance de la fuerza bruta pasa de 35 → 36 archivos (198,618 → 206,585 caracteres; 46,199 → 48,215 tokens) al sumarse `docs/adr/008-agente-triaje-langgraph-con-fallback.md`. Los niveles `grep` y LSP no cambian en tokens absolutos porque la decisión es solo documental: sin código nuevo que invoque los símbolos auditados (11,560 tokens sobre 7 archivos y 7,199 sobre 5). Los bloques LSP siguen siendo los más económicos y sus porcentajes suben con la línea base (1,347 tokens, 97.2%; y 1,015 tokens, 97.9%).
+- Nota (H007, implementación, 2026-12-01): re-medición tras implementar el triaje agéntico — el alcance de la fuerza bruta pasa de 36 → 37 archivos (206,585 → 226,175 caracteres; 48,215 → 52,509 tokens) al sumarse `src/adapters/outbound/langgraph_triage_agent.py`. El nivel `grep` de `classify_incident_report` sube de 5 → 6 archivos (7,199 → 10,738 tokens) porque el agente importa el motor de reglas del dominio como fallback; el de `evaluate_sla_status` conserva 7 archivos y sube a 11,824 tokens (crecen `services.py` y `models.py`). Los bloques LSP crecen levemente (1,436 tokens, 97.3%; y 1,152 tokens, 97.8%) porque `TriageResult` ganó dos campos aditivos.
 
 ### 4.2 Comparación de Formatos de Serialización (`--compare-formats`)
 Registra los tokens medidos con `tiktoken` para los 10 incidentes en JSON indentado, JSON compacto, YAML y CSV, y explica qué formato elegirías al inyectar datos tabulares o logs largos en la ventana de contexto.

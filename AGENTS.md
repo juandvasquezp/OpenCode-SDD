@@ -85,7 +85,10 @@ Usa `-m src.<modulo>`.
 
 - `src/domain/models.py` — dataclasses compartidas y vocabularios cerrados (`VALID_TEAMS`,
   `VALID_DUPLICATE_GROUP_KEYS`, `SeverityLevel`, `IncidentStatus`). `Incident` lleva opcionalmente
-  su clasificación (`recommended_team`, `duplicate_group_key`, default `None`). Registros puros de
+  su clasificación (`recommended_team`, `duplicate_group_key`, default `None`). `TriageResult`
+  se enriquece con `strategy` (default `"heuristic"`; literales `heuristic`, `langgraph_agent`,
+  `heuristic_fallback`) y `similar_incident_ids` (tupla, default vacía; máx. 3 en el agente) —
+  campos aditivos de H007/ADR-008. Registros puros de
   la búsqueda semántica: `SimilarIncidentMatch` y `DuplicateDetectionResult`, ambos
   `@dataclass(frozen=True)` y sin vectores ni dependencias de motor (ADR-006).
 - `src/domain/sla_calculator.py` — dueño de `SLA_POLICY_TABLE` y `evaluate_sla_status`: P0/P1 24x7;
@@ -108,10 +111,14 @@ Usa `-m src.<modulo>`.
   64 caracteres de `incident_id`, 1..8,000 de `raw_text`, 256 de `title`, 1..8,000 de `raw_text`,
   vocabulario de `status`, filtro `component` vacío y formato ISO 8601, y delega en el dominio.
   `InvalidTriageInput` es un alias; `IncidentAlreadyExistsError` marca el conflicto de creación.
-  `ports.py` declara `IncidentRepositoryPort`, `IncidentSemanticSearchPort` y
-  `DuplicateDetectorPort` (`Protocol` con `@runtime_checkable`); `save_incident` persiste los
-  campos de la entidad. `__init__` acepta `semantic_store` y `duplicate_detector` opcionales; sin
-  detector, `create_incident` conserva la consulta determinista del repositorio.
+  `ports.py` declara `IncidentRepositoryPort`, `IncidentSemanticSearchPort`,
+  `DuplicateDetectorPort` y `TriageClassifierPort` (`classify(incident_id, raw_text) ->
+  TriageResult`, ADR-008; `Protocol` con `@runtime_checkable`); `save_incident` persiste los
+  campos de la entidad. `__init__` acepta `semantic_store`, `duplicate_detector` y
+  `triage_classifier` opcionales; sin detector, `create_incident` conserva la consulta
+  determinista del repositorio; sin clasificador, `triage_incident` y `create_incident`
+  delegan en `classify_incident_report` (baseline ADR-008) y el payload de creación expone
+  `triage_strategy` y `similar_incident_ids` (campos aditivos de H007).
 - `src/adapters/outbound/` — `sqlite_repository.py` (`SQLiteIncidentRepository`, Opción A de
   ADR-001: `WHERE` parametrizado + índices `(component, status)` y `(duplicate_group_key, status)`,
   sin tabla `sla_policies`; migración guardada de `recommended_team` para almacenes de archivo),
@@ -120,7 +127,9 @@ Usa `-m src.<modulo>`.
   `TEXT`, conexión diferida, `check_health()` con `SELECT 1` que captura errores del driver) y
   `factory.py` (`create_repository()` desde `DATABASE_URL` y `create_incident_service()`, punto
   de composición de los tres adaptadores primarios: compone el detector con LLM solo con
-  PostgreSQL vectorial y `GEMINI_API_KEY`, y el heurístico en cualquier otro caso),
+  PostgreSQL vectorial y `GEMINI_API_KEY`, y el heurístico en cualquier otro caso; el agente de
+  triaje de ADR-008 se compone con solo `GEMINI_API_KEY` —sin almacén vectorial clasifica sin
+  referencias— y el clasificador de reglas cuando falta la clave),
   `pgvector_semantic_store.py`
   (`PgVectorIncidentSemanticStore`, ADR-006: `CREATE EXTENSION IF NOT EXISTS vector` + `commit()`
   antes de `register_vector(conn)`, tabla `incident_embeddings` con `embedding vector(768)` e
@@ -131,20 +140,32 @@ Usa `-m src.<modulo>`.
   nodos con `retrieve_candidates` → `verify_duplicates` → `fallback_heuristic`, cortocircuito sin
   candidatos (`semantic_short_circuit`, cero llamadas al LLM), salida estructurada con Pydantic
   interno y degradación a `heuristic_fallback` ante error del almacén, timeout, excepción o falta
-  de clave). Única capa que toca `sqlite3`, `psycopg`, `pgvector`, `langgraph`,
-  `langchain_google_genai` y `pydantic`.
+  de clave) y `langgraph_triage_agent.py` (`RuleBasedTriageClassifier` y `LangGraphTriageAgent`,
+  ADR-008: `StateGraph` con `retrieve_similar_incidents` → `reason_triage` →
+  `fallback_rule_based`; consulta el historial por `IncidentSemanticSearchPort` con
+  `only_open=False`, `limit=3` y `min_similarity=0.45`; la recuperación vacía o fallida nunca
+  aborta; degrada a `heuristic_fallback` ante falta de `GEMINI_API_KEY`, error/timeout del modelo
+  o salida fuera de vocabulario —severidades validadas en el adaptador, equipos y claves por
+  `__post_init__` del dominio—, conservando las referencias consultadas). Única capa que toca
+  `sqlite3`, `psycopg`, `pgvector`, `langgraph`, `langchain_google_genai` y `pydantic`.
 - `src/adapters/inbound/api/` — FastAPI: `schemas.py` (Pydantic v2) y `app.py` con
-  `create_app()`; expone `POST /api/v1/incidents/triage`, `GET /api/v1/incidents/summary`,
-  `POST /api/v1/incidents` (`201`), `GET /api/v1/incidents/{incident_id}/sla`,
+  `create_app()`; expone `POST /api/v1/incidents/triage` (respuesta con `strategy` y
+  `similar_incident_ids`, H007), `GET /api/v1/incidents/summary`,
+  `POST /api/v1/incidents` (`201`, con `triage_strategy` y `similar_incident_ids`),
+  `GET /api/v1/incidents/{incident_id}/sla`,
   `GET /api/v1/incidents/{incident_id}` y `GET /health` (`200`/`503`, JSON plano), con errores
   `application/problem+json` (`422` validación, `404` no encontrado, `409` conflicto).
 - `src/adapters/inbound/cli.py` — Typer: `create_cli()` y subcomandos `triage`, `create`, `sla`,
-  `show`, `summary` y `health`; imprime JSON en una línea y traduce `ValidationError`,
+  `show`, `summary` y `health`; imprime JSON en una línea (`triage`/`create` incluyen
+  `strategy`/`triage_strategy` y `similar_incident_ids`) y traduce `ValidationError`,
   `IncidentNotFoundError` e `IncidentAlreadyExistsError` a `stderr` con exit 1.
 - `src/adapters/inbound/mcp_server.py` — MCP (ADR-005): `create_mcp_server(service=None)` y
   herramientas `@mcp.tool()` (`triage_incident`, `create_incident`,
   `get_active_incidents_summary`, `evaluate_incident_sla`, `get_incident_lifecycle`,
-  `check_health`); se compone con `create_incident_service()` y traduce las excepciones del
+  `check_health`); los docstrings de `triage_incident` y `create_incident` documentan los campos
+  `strategy`/`triage_strategy` y `similar_incident_ids`, el rol de la memoria semántica como
+  referencia de contexto y el respaldo determinista ante fallos del proveedor (H007); se compone
+  con `create_incident_service()` y traduce las excepciones del
   servicio a `ToolError` con prefijos estables; `app = create_mcp_server()` y `mcp.run()`
   (`stdio`) en `__main__`.
 - `src/models.py`, `src/triage_rules.py`, `src/sla_calculator.py` — shims de compatibilidad que

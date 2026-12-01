@@ -6,9 +6,12 @@ El esquema de persistencia se elige con `DATABASE_URL` (default
 adivinarse. PostgreSQL está habilitado por ADR-004 y la búsqueda semántica por
 ADR-006; la detección de duplicados con LLM por ADR-007.
 
-Aquí —y solo aquí— se decide qué detector de duplicados se compone: el grafo con
-LLM exige PostgreSQL vectorial y `GEMINI_API_KEY`; en cualquier otro caso se usa
-el heurístico determinista, que reproduce el comportamiento histórico.
+Aquí —y solo aquí— se decide qué detector de duplicados y qué clasificador de
+triaje se componen: el grafo con LLM de duplicados exige PostgreSQL vectorial y
+`GEMINI_API_KEY`; el agente de triaje (ADR-008) se compone con solo la
+credencial presente —con o sin almacén vectorial—; en cualquier otro caso se
+usan el detector heurístico y el clasificador de reglas, que reproducen el
+comportamiento histórico.
 """
 
 import os
@@ -17,6 +20,10 @@ from typing import Optional
 from src.adapters.outbound.langgraph_duplicate_detector import (
     HeuristicDuplicateDetector,
     LangGraphDuplicateDetector,
+)
+from src.adapters.outbound.langgraph_triage_agent import (
+    LangGraphTriageAgent,
+    RuleBasedTriageClassifier,
 )
 from src.adapters.outbound.pgvector_semantic_store import PgVectorIncidentSemanticStore
 from src.adapters.outbound.postgres_repository import PostgresIncidentRepository
@@ -51,27 +58,36 @@ def create_incident_service(database_url: Optional[str] = None) -> IncidentServi
     """Compone el caso de uso compartido sobre el repositorio y detector activos.
 
     Es el punto de composición único de los adaptadores primarios (REST, CLI y
-    MCP): el transporte nunca construye repositorios ni detectores concretos,
-    solo pide el servicio ya cableado (constitución, Principio II).
+    MCP): el transporte nunca construye repositorios, detectores ni
+    clasificadores concretos, solo pide el servicio ya cableado (constitución,
+    Principio II).
 
-    Con PostgreSQL y `GEMINI_API_KEY` se habilita la búsqueda semántica y el
-    grafo de duplicados con verificación por LLM; en cualquier otro caso se
-    compone el detector heurístico y el almacén semántico queda desactivado.
+    Con PostgreSQL y `GEMINI_API_KEY` se habilitan la búsqueda semántica y el
+    grafo de duplicados con verificación por LLM. El agente de triaje (ADR-008)
+    se compone con solo la credencial presente: sin almacén vectorial clasifica
+    sin referencias de contexto. Sin credencial se componen el detector
+    heurístico y el clasificador de reglas del dominio (baseline determinista).
     """
     url = _resolve_database_url(database_url)
     repository = create_repository(url)
+    api_key = os.environ.get("GEMINI_API_KEY")
 
-    if url.startswith(_POSTGRES_PREFIXES) and os.environ.get("GEMINI_API_KEY"):
+    semantic_store = None
+    duplicate_detector = HeuristicDuplicateDetector(repository=repository)
+    if url.startswith(_POSTGRES_PREFIXES) and api_key:
         semantic_store = PgVectorIncidentSemanticStore(dsn=url)
-        return IncidentService(
-            repository=repository,
-            semantic_store=semantic_store,
-            duplicate_detector=LangGraphDuplicateDetector(
-                semantic_store=semantic_store, repository=repository
-            ),
+        duplicate_detector = LangGraphDuplicateDetector(
+            semantic_store=semantic_store, repository=repository
         )
+
+    if api_key:
+        triage_classifier = LangGraphTriageAgent(semantic_store=semantic_store)
+    else:
+        triage_classifier = RuleBasedTriageClassifier()
 
     return IncidentService(
         repository=repository,
-        duplicate_detector=HeuristicDuplicateDetector(repository=repository),
+        semantic_store=semantic_store,
+        duplicate_detector=duplicate_detector,
+        triage_classifier=triage_classifier,
     )

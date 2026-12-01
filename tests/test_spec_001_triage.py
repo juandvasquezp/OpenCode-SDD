@@ -17,6 +17,9 @@ EXPECTED_FIELDS = {
     "duplicate_group_key",
     "rationale",
     "consistency_ratio",
+    # Campos aditivos del triaje agéntico (H007, ADR-008).
+    "strategy",
+    "similar_incident_ids",
 }
 
 

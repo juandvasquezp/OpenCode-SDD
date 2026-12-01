@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import FrozenSet, List, Literal, Optional
+from typing import FrozenSet, List, Literal, Optional, Tuple
 
 SeverityLevel = Literal["P0", "P1", "P2", "P3"]
 IncidentStatus = Literal["OPEN", "IN_PROGRESS", "ESCALATION_REQUIRED", "RESOLVED"]
@@ -102,7 +102,13 @@ class DuplicateDetectionResult:
 
 @dataclass
 class TriageResult:
-    """Resultado estructurado producido por el clasificador de triaje determinista."""
+    """Resultado estructurado de toda clasificación de triaje.
+
+    El motor de reglas es el *baseline* determinista (constitución, Principio I,
+    enmienda ADR-008); un clasificador con IA tras `TriageClassifierPort` puede
+    producir la clasificación enriquecida, siempre dentro de los vocabularios
+    cerrados que `__post_init__` valida.
+    """
 
     incident_id: str
     severity: SeverityLevel
@@ -111,6 +117,8 @@ class TriageResult:
     duplicate_group_key: str
     rationale: str
     consistency_ratio: float = 1.0
+    strategy: str = "heuristic"
+    similar_incident_ids: Tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.recommended_team not in VALID_TEAMS:

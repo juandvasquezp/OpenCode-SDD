@@ -19,13 +19,22 @@ operativa (comandos, rutas, trampas).
   prohibidos el ML, las librerías de calendario y las fuentes de tiempo implícitas: toda
   evaluación recibe su `reference_time` explícito. `sqlite3` y `tiktoken` están vetados en el
   dominio; `tiktoken` queda confinado a la auditoría de contexto.
-- Las reglas de triaje son deterministas y ordenadas: gana la primera que coincide; existen reglas
+- El motor de triaje determinista por reglas (`classify_incident_report`) es el *baseline* y el
+  mecanismo de respaldo obligatorio: reglas ordenadas donde gana la primera que coincide, con reglas
   primarias y un conjunto de respaldo (*fallback*) para reportes ambiguos. Un reporte sin regla
   aplicable es un error explícito, nunca una clasificación silenciosa.
+- La clasificación puede provenir de un clasificador con IA que resida en `src/adapters/outbound/`
+  e implemente `TriageClassifierPort` (ADR-008), con respaldo determinista garantizado: ante
+  cualquier fallo, sin conexión o sin cuota del proveedor, la clasificación degrada automáticamente
+  al motor de reglas en todos los canales. El clasificador con IA se prueba con pruebas
+  automatizadas 100% offline mediante dobles de prueba.
+- El dominio (`src/domain/`) permanece 100% puro y determinista: conserva
+  `classify_incident_report` como respaldo y no incorpora SDKs de LLM, LangGraph ni MCP.
 - Los vocabularios son cerrados: severidades (`P0`–`P3`), estados en mayúsculas (`OPEN`,
   `IN_PROGRESS`, `ESCALATION_REQUIRED`, `RESOLVED`), equipos y `duplicate_group_key`. Añadir un
-  equipo o una clave exige actualizar el vocabulario **y** las reglas en el mismo cambio; los
-  resultados de triaje se validan al construirse y fallan ruidosamente fuera del vocabulario.
+  equipo o una clave exige actualizar el vocabulario **y** las reglas en el mismo cambio; toda
+  clasificación —de reglas o del clasificador con IA— se valida al construirse y falla ruidosamente
+  fuera del vocabulario.
 
 ### II. Arquitectura Hexagonal Estricta
 
@@ -144,4 +153,4 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
 - Revisión de cumplimiento: cada cambio verifica Ruff, la suite `pytest` y la prueba de
   arquitectura antes de darse por terminado. La guía operativa de runtime vive en `AGENTS.md`.
 
-**Versión**: 1.1.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-11-24
+**Versión**: 1.2.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-12-01

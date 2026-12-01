@@ -1,7 +1,7 @@
 # Constitución de IncidentOps
 
-- **Estado**: Propuesto
-- **Fecha**: 2026-11-23
+- **Estado**: Aceptado (enmendado por ADR-008)
+- **Fecha**: 2026-12-01
 - **Ámbito**: todo el repositorio (`src/`, `tests/`, `docs/`, configuración)
 - **Carácter**: normativo; solo cambia por enmienda deliberada (§5)
 
@@ -24,13 +24,23 @@ práctica o una convención que la contradiga exige enmendarla primero.
 - `tiktoken` queda confinado a la auditoría de contexto.
 
 ### 1.2 Triaje
-- Reglas deterministas y ordenadas; gana la primera que coincide. Existen reglas primarias y un
-  conjunto de respaldo (*fallback*) para reportes ambiguos.
+- El motor de triaje determinista por reglas (`classify_incident_report`) es el *baseline* y el
+  mecanismo de respaldo obligatorio: reglas ordenadas donde gana la primera que coincide, con
+  reglas primarias y un conjunto de respaldo (*fallback*) para reportes ambiguos.
+- La clasificación puede provenir de un clasificador con IA que resida en `src/adapters/outbound/`
+  e implemente `TriageClassifierPort` (ADR-008), con respaldo determinista garantizado: ante
+  cualquier fallo, sin conexión o sin cuota del proveedor, la clasificación degrada
+  automáticamente al motor de reglas en todos los canales.
+- El dominio (`src/domain/`) permanece 100% puro y determinista: conserva
+  `classify_incident_report` como respaldo y no incorpora SDKs de LLM, LangGraph ni MCP.
 - Toda clasificación produce: severidad, componente, equipo recomendado, `duplicate_group_key` y
-  `rationale` en español.
+  `rationale` en español, siempre dentro de los vocabularios cerrados de §1.4; una salida del
+  clasificador con IA fuera del vocabulario falla ruidosamente, igual que la de las reglas.
 - El equipo se deriva del componente por un mapa por defecto; una regla puede sobrescribirlo
   (`team_override`). Nunca se emiten equipos fuera del vocabulario cerrado.
 - Un reporte sin regla aplicable es un error explícito, no una clasificación silenciosa.
+- El clasificador con IA se prueba con pruebas automatizadas 100% offline mediante dobles de
+  prueba; la suite no requiere red ni credenciales.
 
 ### 1.3 SLA y escalamiento
 Tabla normativa (ADR-002), única y vigente:

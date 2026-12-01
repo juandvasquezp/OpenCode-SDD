@@ -99,13 +99,16 @@ def create_mcp_server(service: Optional[IncidentService] = None) -> MCPServer:
     def triage_incident(incident_id: str, raw_text: str) -> Dict[str, Any]:
         """Clasifica un reporte de incidente sin persistirlo (operación de solo lectura).
 
-        Funcionamiento: aplica las reglas de triaje deterministas del dominio
-        (primarias y de respaldo, gana la primera que coincide) y devuelve la
-        severidad, el componente afectado, el equipo recomendado, la clave de
-        agrupación de duplicados y la justificación. Úsala cuando necesites saber
-        cómo se clasificaría un reporte antes de decidir si conviene registrarlo.
-        No crea, modifica ni elimina estado, así que es idempotente: el mismo par
-        (incident_id, raw_text) produce siempre el mismo resultado.
+        Funcionamiento: clasifica el reporte entendiendo el problema real aunque
+        no use palabras clave literales. La clasificación puede producirla un
+        agente con IA que consulta primero los incidentes pasados parecidos
+        (abiertos y resueltos) como referencia de contexto —la memoria semántica
+        del sistema— y se apoya en ella para decidir componente, equipo y clave
+        de agrupación de forma consistente con el historial. Ante cualquier fallo
+        del proveedor de IA (falta de credencial, error o timeout) la
+        clasificación degrada automáticamente al motor determinista de reglas
+        del dominio, así que la herramienta nunca deja de responder. No crea,
+        modifica ni elimina estado.
 
         Args:
             incident_id: Identificador del incidente a clasificar. Cadena no vacía
@@ -120,21 +123,31 @@ def create_mcp_server(service: Optional[IncidentService] = None) -> MCPServer:
             ``P0``, ``P1``, ``P2``, ``P3``), ``component`` (str),
             ``recommended_team`` (str del vocabulario cerrado de equipos),
             ``duplicate_group_key`` (str del vocabulario cerrado de claves),
-            ``rationale`` (explicación en español de la regla que ganó) y
-            ``consistency_ratio`` (float entre 0 y 1).
+            ``rationale`` (explicación en español de la clasificación),
+            ``consistency_ratio`` (float entre 0 y 1), ``strategy`` (str:
+            ``heuristic`` cuando clasificaron las reglas del dominio,
+            ``langgraph_agent`` cuando clasificó el agente con IA, o
+            ``heuristic_fallback`` cuando el agente falló y se degradó a las
+            reglas) y ``similar_incident_ids`` (lista de hasta 3
+            identificadores de incidentes parecidos consultados como
+            referencia de contexto; vacía si no hay historial o el almacén
+            semántico no está configurado).
 
         Errors:
             invalid_argument: ``incident_id`` o ``raw_text`` vacíos, o
                 ``incident_id`` de más de 64 caracteres, o ``raw_text`` de más de
                 8.000 caracteres.
-            internal_error: el reporte no coincide con ninguna regla de triaje o
-                ocurre un fallo inesperado; el detalle solo se registra en stderr.
+            internal_error: el reporte no coincide con ninguna regla de triaje ni
+                pudo clasificar el agente, o ocurre un fallo inesperado; el
+                detalle solo se registra en stderr.
         """
         try:
             result = incident_service.triage_incident(incident_id, raw_text)
         except Exception as exc:
             raise _translate_error(exc) from exc
-        return asdict(result)
+        payload = asdict(result)
+        payload["similar_incident_ids"] = list(result.similar_incident_ids)
+        return payload
 
     @mcp.tool(annotations=_CREATE)
     def create_incident(
@@ -145,8 +158,12 @@ def create_mcp_server(service: Optional[IncidentService] = None) -> MCPServer:
     ) -> Dict[str, Any]:
         """Registra un incidente nuevo con su clasificación (operación que persiste).
 
-        Funcionamiento: valida la entrada, clasifica el reporte con las reglas
-        deterministas, guarda el incidente en el almacén activo y busca
+        Funcionamiento: valida la entrada, clasifica el reporte entendiendo el
+        problema real aunque no use palabras clave literales —un agente con IA
+        consulta primero los incidentes pasados parecidos (abiertos y
+        resueltos) como referencia de contexto y, ante cualquier fallo del
+        proveedor de IA, degrada automáticamente al motor determinista de reglas
+        del dominio—, guarda el incidente en el almacén activo y busca
         equivalentes abiertos con la misma clave de duplicados. Es la única
         herramienta que escribe estado; llamarla dos veces con el mismo
         ``incident_id`` no sobrescribe nada: la segunda llamada falla con
@@ -170,9 +187,16 @@ def create_mcp_server(service: Optional[IncidentService] = None) -> MCPServer:
             ``severity`` (``P0``–``P3``), ``status`` (``OPEN``),
             ``recommended_team`` (str), ``duplicate_group_key`` (str),
             ``rationale`` (str), ``consistency_ratio`` (float), ``created_at``
-            (ISO 8601), ``is_duplicate`` (bool) y ``duplicate_of`` (lista de
+            (ISO 8601), ``is_duplicate`` (bool), ``duplicate_of`` (lista de
             identificadores de incidentes abiertos equivalentes, del más antiguo
-            al más reciente; vacía si no hay duplicados).
+            al más reciente; vacía si no hay duplicados), ``triage_strategy``
+            (str: ``heuristic`` cuando clasificaron las reglas del dominio,
+            ``langgraph_agent`` cuando clasificó el agente con IA, o
+            ``heuristic_fallback`` cuando el agente falló y se degradó a las
+            reglas) y ``similar_incident_ids`` (lista de hasta 3 identificadores
+            de incidentes parecidos consultados como referencia de contexto;
+            vacía si no hay historial o el almacén semántico no está
+            configurado).
 
         Errors:
             invalid_argument: ``title`` o ``raw_text`` vacíos o fuera de longitud,

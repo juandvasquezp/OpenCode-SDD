@@ -9,6 +9,8 @@ Borrador. Hitos ordenados de forma tentativa; cada uno entrega valor operativo p
 | **H003** | Ciclo de vida, duplicados y SLA |
 | **H004** | Persistencia relacional dedicada y runtime en contenedores |
 | **H005** | Adaptador MCP para clientes LLM |
+| **H006** | Duplicados semánticos y búsqueda por similitud |
+| **H007** | Triaje agéntico con respaldo determinista |
 
 ## H001 — Triaje multi-interfaz
 
@@ -72,6 +74,20 @@ perder el comportamiento determinista actual ni romper el registro cuando falle 
 - Sin candidatos no se invoca al modelo; ante cualquier fallo se degrada al detector determinista.
 - **Listo cuando** registrar un incidente equivalente redactado distinto reporta el duplicado, la
   búsqueda por similitud responde por MCP y la suite sigue sin red ni credenciales.
+
+## H007 — Triaje agéntico con respaldo determinista
+
+Sustituir las reglas literales de clasificación de severidad, componente, equipo recomendado y
+clave de correlación por un agente inteligente que utilice el historial de incidentes similares
+como referencia, preservando el motor determinista como respaldo automático en todos los canales.
+
+- El agente consulta los incidentes parecidos ya registrados antes de clasificar y emite su
+  resultado dentro de los vocabularios cerrados vigentes.
+- Ante cualquier fallo, sin conexión o sin cuota del proveedor, la clasificación degrada al motor
+  determinista sin intervención y sin cambio observable en REST, CLI ni MCP.
+- **Listo cuando** un reporte parafraseado se clasifica usando el historial de incidentes
+  similares, y el mismo reporte, con el agente caído o sin credenciales, se clasifica de forma
+  determinista por cualquiera de los tres canales.
 
 ## Fuera de alcance por ahora
 

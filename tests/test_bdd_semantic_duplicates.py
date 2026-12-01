@@ -137,7 +137,8 @@ def test_bdd_creacion_con_detector_inyectado_usa_su_veredicto(repository) -> Non
             "duplicate_group_key": KEY,
         }
     ]
-    # El payload conserva exactamente las claves históricas (paridad REST/CLI/MCP).
+    # El payload conserva las claves históricas y suma las aditivas del triaje
+    # agéntico (H007, ADR-008): paridad REST/CLI/MCP sin romper contratos previos.
     assert set(payload) == {
         "incident_id",
         "title",
@@ -151,6 +152,8 @@ def test_bdd_creacion_con_detector_inyectado_usa_su_veredicto(repository) -> Non
         "created_at",
         "is_duplicate",
         "duplicate_of",
+        "triage_strategy",
+        "similar_incident_ids",
     }
 
 

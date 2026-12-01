@@ -26,6 +26,8 @@ class TriageResponse(BaseModel):
     duplicate_group_key: str
     rationale: str
     consistency_ratio: float = 1.0
+    strategy: str = "heuristic"
+    similar_incident_ids: List[str] = Field(default_factory=list)
 
 
 class CreateIncidentRequest(BaseModel):
@@ -59,6 +61,8 @@ class IncidentCreatedResponse(BaseModel):
     created_at: str
     is_duplicate: bool
     duplicate_of: List[str] = Field(default_factory=list)
+    triage_strategy: str = "heuristic"
+    similar_incident_ids: List[str] = Field(default_factory=list)
 
 
 class SLAEvaluationResponse(BaseModel):
