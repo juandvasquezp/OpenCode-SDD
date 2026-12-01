@@ -8,6 +8,7 @@ Borrador. Hitos ordenados de forma tentativa; cada uno entrega valor operativo p
 | **H002** | Resumen de incidentes activos |
 | **H003** | Ciclo de vida, duplicados y SLA |
 | **H004** | Persistencia relacional dedicada y runtime en contenedores |
+| **H005** | Adaptador MCP para clientes LLM |
 
 ## H001 — Triaje multi-interfaz
 
@@ -49,6 +50,28 @@ dedicada y un chequeo real de conectividad operativa.
 - El chequeo de conectividad refleja el estado operativo real, no solo que el proceso arrancó.
 - **Listo cuando** el servicio se ejecuta de forma reproducible en un contenedor contra su base
   dedicada y el chequeo confirma conectividad operativa.
+
+## H005 — Adaptador MCP para clientes LLM
+
+Exponer los casos de uso de IncidentOps como herramientas MCP que un cliente LLM pueda descubrir
+y ejecutar, sin duplicar reglas de negocio ni abrir superficie de red.
+
+- El adaptador reutiliza el mismo servicio compartido que web y terminal.
+- El cliente descubre las herramientas y sus límites por descripciones completas.
+- **Listo cuando** un cliente MCP lista las siete herramientas y ejecuta triaje, registro, resumen,
+  auditoría de SLA, ciclo de vida, búsqueda por similitud y chequeo de salud sobre el mismo
+  servicio.
+
+## H006 — Duplicados semánticos y búsqueda por similitud
+
+Reconocer que dos reportes describen el mismo incidente aunque estén redactados distinto, sin
+perder el comportamiento determinista actual ni romper el registro cuando falle el proveedor.
+
+- La recuperación por similitud vive en el almacén vectorial; la decisión final se verifica y se
+  justifica.
+- Sin candidatos no se invoca al modelo; ante cualquier fallo se degrada al detector determinista.
+- **Listo cuando** registrar un incidente equivalente redactado distinto reporta el duplicado, la
+  búsqueda por similitud responde por MCP y la suite sigue sin red ni credenciales.
 
 ## Fuera de alcance por ahora
 

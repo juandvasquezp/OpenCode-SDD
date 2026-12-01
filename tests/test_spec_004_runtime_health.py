@@ -179,12 +179,12 @@ def test_bdd_dockerignore_excluye_artefactos_locales():
 
 def test_bdd_orquestacion_dos_servicios_con_healthchecks():
     """Dado la orquestación de dos servicios, cuando se lee el docker-compose.yml,
-    entonces db usa postgres:16-alpine con pg_isready y volumen persistente, y
-    api depende de su salud, apunta DATABASE_URL a db, expone /health y mapea
-    el puerto 8000."""
+    entonces db usa la imagen de PostgreSQL con pgvector y pg_isready, con volumen
+    persistente, y api depende de su salud, apunta DATABASE_URL a db, expone
+    /health y mapea el puerto 8000."""
     content = (PROJECT_ROOT / "docker-compose.yml").read_text(encoding="utf-8")
 
-    assert "postgres:16-alpine" in content
+    assert "pgvector/pgvector:pg16" in content
     assert "pg_isready" in content
     assert "volumes:" in content
     assert "service_healthy" in content

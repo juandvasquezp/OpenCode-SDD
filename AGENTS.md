@@ -8,8 +8,9 @@ librería instalable (`[tool.uv] package = false`).
 Ejecutar siempre desde la raíz del repo. El `README.md` menciona `cd week-1/starter-project`,
 pero esa ruta no existe.
 
-- `uv sync` — crea/actualiza `.venv`. Runtime: `fastapi`, `pydantic`, `psycopg[binary]`,
-  `tiktoken`, `typer`, `uvicorn`; desarrollo: `httpx`, `pytest`. `nix develop` ya lo ejecuta.
+- `uv sync` — crea/actualiza `.venv`. Runtime: `fastapi`, `langchain-google-genai`, `langgraph`,
+  `mcp`, `pgvector`, `pydantic`, `psycopg[binary]`, `tiktoken`, `typer`, `uvicorn`; desarrollo:
+  `httpx`, `pytest`. `nix develop` ya lo ejecuta.
 - `uv run pytest` — suite completa (aceptación BDD, regresión de los 10 casos y arquitectura).
   Corre sin daemon Docker ni PostgreSQL levantado (SQLite `:memory:` y dobles de prueba).
 - `uv run python -m src.sla_calculator` — smoke test real: 5 casos borde; lanza `AssertionError`
@@ -49,17 +50,27 @@ pero esa ruta no existe.
   `{"status": "ok", "database": "connected"}` tras el `SELECT 1`; no disponible → `503` con
   `{"status": "error", "database": "unavailable"}`, JSON plano); errores de
   validación `422 application/problem+json`.
+- `uv run python -m src.adapters.inbound.mcp_server` — adaptador MCP sobre `stdio` (SDK
+  oficial v2, `MCPServer`); expone `triage_incident`, `create_incident`,
+  `get_active_incidents_summary`, `evaluate_incident_sla`, `get_incident_lifecycle`,
+  `search_similar_incidents` y `check_health` con docstrings detallados para el cliente LLM;
+  `stdout` queda reservado al protocolo JSON-RPC y todo diagnóstico va a `stderr`; sin
+  `DATABASE_URL` cada proceso usa su propio `sqlite:///:memory:`.
 - `uv run ruff check src/` — verificación estática de fronteras; obligatoria antes de dar un
   cambio por terminado. Configuración jerárquica: `[tool.ruff.lint]` en `pyproject.toml`
   (`select = ["E4", "E7", "E9", "F", "TID"]`, `ban-relative-imports = "parents"`) y
   `ruff.toml` por capa (`src/domain/`, `src/application/`, `src/adapters/inbound/`) con
-  `TID251` (`banned-api`) por capa.
+  `TID251` (`banned-api`) por capa. Dominio y aplicación vetan `mcp`, `langgraph`,
+  `langchain_core`, `langchain_google_genai` y `pgvector`; inbound veta las librerías de
+  agentes y los adaptadores concretos de salida (`pgvector_semantic_store`,
+  `langgraph_duplicate_detector`, `langgraph_triage_agent`), forzando la composición por
+  `factory`; `mcp` sí se permite en inbound (es un adaptador primario, ADR-005).
 - Persistencia: el adaptador activo se selecciona con `DATABASE_URL` vía
   `src.adapters.outbound.factory.create_repository()` — esquemas `sqlite://` (default
   `sqlite:///:memory:`; `sqlite:///<ruta>` para archivo) y `postgresql://`/`postgres://`
   (ADR-004); esquema desconocido → `ValueError` explícito con la URL en el mensaje.
 - `docker compose config -q` — valida la estructura de la orquestación sin daemon;
-  `docker compose up --build` — levanta `api` + `db` (`postgres:16-alpine`, volumen persistente,
+  `docker compose up --build` — levanta `api` + `db` (`pgvector/pgvector:pg16`, volumen persistente,
   healthchecks `pg_isready` en `db` y sobre `/health` en `api`, `depends_on: service_healthy`).
   Archivos: `Dockerfile` (multi-etapa, `python:3.12-slim` + `uv sync --frozen --no-dev`),
   `.dockerignore` y `docker-compose.yml` en la raíz.
@@ -74,7 +85,9 @@ Usa `-m src.<modulo>`.
 
 - `src/domain/models.py` — dataclasses compartidas y vocabularios cerrados (`VALID_TEAMS`,
   `VALID_DUPLICATE_GROUP_KEYS`, `SeverityLevel`, `IncidentStatus`). `Incident` lleva opcionalmente
-  su clasificación (`recommended_team`, `duplicate_group_key`, default `None`).
+  su clasificación (`recommended_team`, `duplicate_group_key`, default `None`). Registros puros de
+  la búsqueda semántica: `SimilarIncidentMatch` y `DuplicateDetectionResult`, ambos
+  `@dataclass(frozen=True)` y sin vectores ni dependencias de motor (ADR-006).
 - `src/domain/sla_calculator.py` — dueño de `SLA_POLICY_TABLE` y `evaluate_sla_status`: P0/P1 24x7;
   P2/P3 solo L-V 08:00–18:00 (ADR-002). `normalize_timestamps` fija la convención naive/aware
   (naive = UTC al mezclar) sin consultar el reloj.
@@ -82,25 +95,44 @@ Usa `-m src.<modulo>`.
   primera que coincide. Su harness `__main__` lee `data/sample_incidents.json` con `parents[2]`.
 - `src/application/services.py` — `IncidentService.triage_incident` (stateless),
   `IncidentService.get_active_incidents_summary`, `IncidentService.create_incident`
-  (clasifica, persiste y avisa duplicados; autogenera `INC-<HEX8>`; requiere repositorio
-  inyectado), `IncidentService.evaluate_incident_sla` (auditoría determinista; `404` vía
+  (clasifica, persiste, detecta duplicados con el puerto inyectado o con la clave determinista, e
+  indexa en el almacén semántico si existe; un fallo de indexación solo se avisa por `stderr`;
+  autogenera `INC-<HEX8>`; requiere repositorio inyectado),
+  `IncidentService.evaluate_incident_sla` (auditoría determinista; `404` vía
   `IncidentNotFoundError`, `422` por referencia anterior a la creación),
+  `IncidentService.search_similar_incidents` (solo lectura; valida `query` y `limit` 1..25;
+  `SemanticStoreNotConfiguredError` sin almacén vectorial),
   `IncidentService.get_incident_lifecycle` y `IncidentService.check_health` (delega en el puerto
   `check_health()`; `RepositoryNotConfiguredError` si falta el repositorio); resuelven `reference_time`/`created_at=None` con el
   instante actual en la capa de aplicación; `ValidationError(field, message)` valida `strip()`,
   64 caracteres de `incident_id`, 1..8,000 de `raw_text`, 256 de `title`, 1..8,000 de `raw_text`,
   vocabulario de `status`, filtro `component` vacío y formato ISO 8601, y delega en el dominio.
   `InvalidTriageInput` es un alias; `IncidentAlreadyExistsError` marca el conflicto de creación.
-  `ports.py` declara `IncidentRepositoryPort` (`Protocol`); `save_incident` persiste los campos
-  de la entidad.
+  `ports.py` declara `IncidentRepositoryPort`, `IncidentSemanticSearchPort` y
+  `DuplicateDetectorPort` (`Protocol` con `@runtime_checkable`); `save_incident` persiste los
+  campos de la entidad. `__init__` acepta `semantic_store` y `duplicate_detector` opcionales; sin
+  detector, `create_incident` conserva la consulta determinista del repositorio.
 - `src/adapters/outbound/` — `sqlite_repository.py` (`SQLiteIncidentRepository`, Opción A de
   ADR-001: `WHERE` parametrizado + índices `(component, status)` y `(duplicate_group_key, status)`,
   sin tabla `sla_policies`; migración guardada de `recommended_team` para almacenes de archivo),
   `postgres_repository.py` (`PostgresIncidentRepository`, ADR-004: `psycopg` con `dict_row`,
   marcadores `%s`, `INSERT ... ON CONFLICT (incident_id) DO UPDATE`, timestamps ISO 8601 en
   `TEXT`, conexión diferida, `check_health()` con `SELECT 1` que captura errores del driver) y
-  `factory.py` (`create_repository()` desde `DATABASE_URL`). Única capa que toca `sqlite3`
-  y `psycopg`.
+  `factory.py` (`create_repository()` desde `DATABASE_URL` y `create_incident_service()`, punto
+  de composición de los tres adaptadores primarios: compone el detector con LLM solo con
+  PostgreSQL vectorial y `GEMINI_API_KEY`, y el heurístico en cualquier otro caso),
+  `pgvector_semantic_store.py`
+  (`PgVectorIncidentSemanticStore`, ADR-006: `CREATE EXTENSION IF NOT EXISTS vector` + `commit()`
+  antes de `register_vector(conn)`, tabla `incident_embeddings` con `embedding vector(768)` e
+  índice HNSW coseno, upsert por `incident_id`, búsqueda `1 - (embedding <=> %s::vector)`, conexión
+  diferida y proveedor de embeddings inyectable —Gemini perezoso vía `GEMINI_API_KEY` y
+  `GEMINI_EMBEDDING_MODEL`—) y `langgraph_duplicate_detector.py`
+  (`HeuristicDuplicateDetector` y `LangGraphDuplicateDetector`, ADR-007: `StateGraph` de tres
+  nodos con `retrieve_candidates` → `verify_duplicates` → `fallback_heuristic`, cortocircuito sin
+  candidatos (`semantic_short_circuit`, cero llamadas al LLM), salida estructurada con Pydantic
+  interno y degradación a `heuristic_fallback` ante error del almacén, timeout, excepción o falta
+  de clave). Única capa que toca `sqlite3`, `psycopg`, `pgvector`, `langgraph`,
+  `langchain_google_genai` y `pydantic`.
 - `src/adapters/inbound/api/` — FastAPI: `schemas.py` (Pydantic v2) y `app.py` con
   `create_app()`; expone `POST /api/v1/incidents/triage`, `GET /api/v1/incidents/summary`,
   `POST /api/v1/incidents` (`201`), `GET /api/v1/incidents/{incident_id}/sla`,
@@ -109,6 +141,12 @@ Usa `-m src.<modulo>`.
 - `src/adapters/inbound/cli.py` — Typer: `create_cli()` y subcomandos `triage`, `create`, `sla`,
   `show`, `summary` y `health`; imprime JSON en una línea y traduce `ValidationError`,
   `IncidentNotFoundError` e `IncidentAlreadyExistsError` a `stderr` con exit 1.
+- `src/adapters/inbound/mcp_server.py` — MCP (ADR-005): `create_mcp_server(service=None)` y
+  herramientas `@mcp.tool()` (`triage_incident`, `create_incident`,
+  `get_active_incidents_summary`, `evaluate_incident_sla`, `get_incident_lifecycle`,
+  `check_health`); se compone con `create_incident_service()` y traduce las excepciones del
+  servicio a `ToolError` con prefijos estables; `app = create_mcp_server()` y `mcp.run()`
+  (`stdio`) en `__main__`.
 - `src/models.py`, `src/triage_rules.py`, `src/sla_calculator.py` — shims de compatibilidad que
   reexportan desde `src/domain/`; conservan los comandos `-m` y los imports heredados.
 - `src/incident_repository.py` — SQLite heredado; importa la tabla de SLA y el evaluador desde
@@ -134,14 +172,18 @@ y `context_audit.py` siguen ahí como legado. No se le añaden capacidades nueva
   las reglas.
 - `IncidentService` es el único punto de validación de entrada: HTTP y CLI no replican reglas.
   HTTP traduce `ValidationError` a 422 `application/problem+json`; la CLI a exit 1 con
-  `error: <campo>: <mensaje>` en `stderr`.
+  `error: <campo>: <mensaje>` en `stderr`. El adaptador MCP traduce las excepciones del
+  servicio a `ToolError` con prefijo estable (`invalid_argument`, `not_found`, `conflict`,
+  `configuration`, `storage_unavailable`, `internal_error`) y nunca escribe en `stdout`:
+  `print` de diagnóstico solo con `file=sys.stderr`.
 - `component` no tiene vocabulario cerrado en H001; añadirlo exige ADR-004. No lo valides en los
   esquemas de transporte.
 - `IncidentStatus` va en mayúsculas y `sla_calculator` compara con el literal `"RESOLVED"`.
   No cambiar el casing.
 - Determinismo del dominio: solo stdlib (`datetime`, `json`, `pathlib`), sin ML ni librerías de
-  calendario. `tiktoken` es exclusivo de la auditoría; `sqlite3` y `psycopg` viven solo en
-  `src/adapters/outbound/`. FastAPI, Pydantic y Typer viven exclusivamente en `src/adapters/`.
+  calendario. `tiktoken` es exclusivo de la auditoría; `sqlite3`, `psycopg`, `pgvector` y
+  `langchain_google_genai` viven solo en `src/adapters/outbound/`. FastAPI, Pydantic y Typer viven
+  exclusivamente en `src/adapters/`.
 - Prosa, docstrings, `rationale` y mensajes en español; identificadores y claves de dominio en inglés.
 - `data/sample_incidents.json` es el fixture canónico (10 casos; salidas esperadas en
   `CONTEXT_LOG.md` §1.2).

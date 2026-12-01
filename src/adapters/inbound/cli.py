@@ -6,7 +6,7 @@ from typing import Optional
 
 import typer
 
-from src.adapters.outbound.factory import create_repository
+from src.adapters.outbound.factory import create_incident_service
 from src.application.services import (
     IncidentAlreadyExistsError,
     IncidentNotFoundError,
@@ -17,7 +17,7 @@ from src.application.services import (
 
 def create_cli(service: Optional[IncidentService] = None) -> typer.Typer:
     """Crea la aplicación Typer inyectando el caso de uso compartido."""
-    incident_service = service or IncidentService(repository=create_repository())
+    incident_service = service or create_incident_service()
     cli = typer.Typer(
         no_args_is_help=True,
         add_completion=False,

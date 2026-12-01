@@ -2,7 +2,7 @@
 
 from typing import List, Optional, Protocol, runtime_checkable
 
-from src.domain.models import Incident
+from src.domain.models import DuplicateDetectionResult, Incident, IncidentStatus, SimilarIncidentMatch
 
 
 @runtime_checkable
@@ -35,4 +35,54 @@ class IncidentRepositoryPort(Protocol):
 
     def check_health(self) -> bool:
         """Verifica la conectividad operativa del almacén (base de H004)."""
+        ...
+
+
+@runtime_checkable
+class IncidentSemanticSearchPort(Protocol):
+    """Contrato de búsqueda semántica de incidentes por similitud.
+
+    El dominio solo ve coincidencias tipadas: el motor vectorial, el proveedor
+    de embeddings y la dimensión del vector quedan del lado del adaptador.
+    """
+
+    def index_incident(
+        self,
+        incident_id: str,
+        title: str,
+        raw_text: str,
+        component: str,
+        status: IncidentStatus,
+    ) -> None:
+        """Indexa o reindexa un incidente para que sea recuperable por similitud."""
+        ...
+
+    def search_similar(
+        self,
+        query_text: str,
+        limit: int = 5,
+        only_open: bool = True,
+        exclude_incident_id: Optional[str] = None,
+        min_similarity: float = 0.45,
+    ) -> List[SimilarIncidentMatch]:
+        """Devuelve las coincidencias más parecidas al texto de consulta.
+
+        Con `only_open=True` restringe a incidentes activos y con
+        `exclude_incident_id` omite el propio incidente que se está evaluando.
+        """
+        ...
+
+
+@runtime_checkable
+class DuplicateDetectorPort(Protocol):
+    """Contrato de detección de duplicados abiertos de un reporte entrante."""
+
+    def detect_open_duplicates(
+        self,
+        incident_id: str,
+        title: str,
+        raw_text: str,
+        duplicate_group_key: str,
+    ) -> DuplicateDetectionResult:
+        """Decide si el reporte duplica un incidente abierto y justifica la decisión."""
         ...

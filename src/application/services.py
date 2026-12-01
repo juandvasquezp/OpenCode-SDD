@@ -1,11 +1,21 @@
 """Casos de uso compartidos de IncidentOps para todos los adaptadores primarios."""
 
 import secrets
+import sys
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Union, get_args
 
-from src.application.ports import IncidentRepositoryPort
-from src.domain.models import Incident, IncidentStatus, TriageResult
+from src.application.ports import (
+    DuplicateDetectorPort,
+    IncidentRepositoryPort,
+    IncidentSemanticSearchPort,
+)
+from src.domain.models import (
+    DuplicateDetectionResult,
+    Incident,
+    IncidentStatus,
+    TriageResult,
+)
 from src.domain.sla_calculator import evaluate_sla_status, normalize_timestamps
 from src.domain.triage_rules import classify_incident_report
 
@@ -14,6 +24,8 @@ MAX_RAW_TEXT_LENGTH = 8_000
 MAX_TITLE_LENGTH = 256
 AUTOGEN_MAX_ATTEMPTS = 5
 DEFAULT_INCIDENT_STATUS = "OPEN"
+MAX_SIMILAR_LIMIT = 25
+HEURISTIC_STRATEGY = "heuristic"
 
 # Vocabulario cerrado de estados: única fuente es el tipo del dominio (Principio I).
 VALID_INCIDENT_STATUSES = get_args(IncidentStatus)
@@ -36,6 +48,10 @@ InvalidTriageInput = ValidationError
 
 class RepositoryNotConfiguredError(RuntimeError):
     """El caso de uso requiere un repositorio pero no fue inyectado."""
+
+
+class SemanticStoreNotConfiguredError(RuntimeError):
+    """La búsqueda por similitud requiere un almacén vectorial y no fue inyectado."""
 
 
 class IncidentNotFoundError(Exception):
@@ -64,8 +80,15 @@ class IncidentService:
     en el dominio.
     """
 
-    def __init__(self, repository: Optional[IncidentRepositoryPort] = None) -> None:
+    def __init__(
+        self,
+        repository: Optional[IncidentRepositoryPort] = None,
+        semantic_store: Optional[IncidentSemanticSearchPort] = None,
+        duplicate_detector: Optional[DuplicateDetectorPort] = None,
+    ) -> None:
         self.repository = repository
+        self.semantic_store = semantic_store
+        self.duplicate_detector = duplicate_detector
 
     def triage_incident(self, incident_id: str, raw_text: str) -> TriageResult:
         """Valida la entrada y delega la clasificación en el dominio."""
@@ -142,14 +165,10 @@ class IncidentService:
         )
         self.repository.save_incident(incident)
 
-        # Aviso de duplicado: equivalentes abiertos (nunca RESOLVED), excluyendo
-        # el propio identificador, del más antiguo al más reciente (orden del puerto).
-        open_duplicates = self.repository.find_open_duplicates(triage.duplicate_group_key)
-        duplicate_of = [
-            duplicate.incident_id
-            for duplicate in open_duplicates
-            if duplicate.incident_id != final_incident_id
-        ]
+        # Detección de duplicados: puerto inyectado si existe (semántico + LLM o
+        # heurístico) y, si no, el camino determinista de siempre (paridad total).
+        detection = self._detect_duplicates(incident, clean_raw_text)
+        self._index_incident(incident, clean_raw_text)
 
         return {
             "incident_id": incident.incident_id,
@@ -162,9 +181,51 @@ class IncidentService:
             "rationale": triage.rationale,
             "consistency_ratio": triage.consistency_ratio,
             "created_at": incident.created_at.isoformat(),
-            "is_duplicate": len(duplicate_of) > 0,
-            "duplicate_of": duplicate_of,
+            "is_duplicate": detection.is_duplicate,
+            "duplicate_of": list(detection.duplicate_of),
         }
+
+    def search_similar_incidents(
+        self,
+        query: str,
+        limit: int = 5,
+        only_open: bool = True,
+    ) -> List[Dict[str, Any]]:
+        """Busca incidentes parecidos por similitud semántica (solo lectura).
+
+        La similitud es coseno y la calcula el almacén vectorial inyectado. Sin
+        almacén configurado la capacidad no está disponible: no se degrada a una
+        búsqueda por texto, porque eso cambiaría el contrato observable.
+        """
+        clean_query = query.strip() if query else ""
+        if not clean_query:
+            raise ValidationError("query", "no puede estar vacía")
+        if limit is None or limit < 1:
+            raise ValidationError("limit", "debe ser mayor o igual a 1")
+        if limit > MAX_SIMILAR_LIMIT:
+            raise ValidationError("limit", f"no puede exceder {MAX_SIMILAR_LIMIT}")
+
+        if self.semantic_store is None:
+            raise SemanticStoreNotConfiguredError(
+                "La búsqueda por similitud requiere un almacén vectorial: configura "
+                "DATABASE_URL de PostgreSQL y GEMINI_API_KEY, o inyecta "
+                "IncidentSemanticSearchPort."
+            )
+
+        matches = self.semantic_store.search_similar(
+            clean_query, limit=limit, only_open=only_open
+        )
+        return [
+            {
+                "incident_id": match.incident_id,
+                "title": match.title,
+                "component": match.component,
+                "status": match.status,
+                "similarity_score": match.similarity_score,
+                "snippet": match.snippet,
+            }
+            for match in matches
+        ]
 
     def get_active_incidents_summary(
         self,
@@ -293,6 +354,67 @@ class IncidentService:
             if incident.resolved_at
             else None,
         }
+
+    def _detect_duplicates(
+        self, incident: Incident, raw_text: str
+    ) -> DuplicateDetectionResult:
+        """Decide duplicados con el puerto inyectado o con la clave determinista.
+
+        El camino sin detector reproduce exactamente el comportamiento histórico:
+        incidentes abiertos con la misma clave, excluyendo el propio.
+        """
+        if self.duplicate_detector is not None:
+            return self.duplicate_detector.detect_open_duplicates(
+                incident_id=incident.incident_id,
+                title=incident.title,
+                raw_text=raw_text,
+                duplicate_group_key=incident.duplicate_group_key or "",
+            )
+
+        open_duplicates = self.repository.find_open_duplicates(
+            incident.duplicate_group_key or ""
+        )
+        duplicate_of = [
+            duplicate.incident_id
+            for duplicate in open_duplicates
+            if duplicate.incident_id != incident.incident_id
+        ]
+        return DuplicateDetectionResult(
+            is_duplicate=bool(duplicate_of),
+            duplicate_of=duplicate_of,
+            strategy=HEURISTIC_STRATEGY,
+            rationale=(
+                f"{len(duplicate_of)} incidente(s) abierto(s) comparten la clave "
+                f"{incident.duplicate_group_key}."
+                if duplicate_of
+                else "Ningún incidente abierto comparte la clave de duplicados."
+            ),
+            candidate_ids=list(duplicate_of),
+        )
+
+    def _index_incident(self, incident: Incident, raw_text: str) -> None:
+        """Indexa el incidente en el almacén semántico sin abortar el registro.
+
+        Un fallo de cuota, red o proveedor de embeddings se degrada a un aviso en
+        `stderr`: el incidente ya está persistido y su registro no se revierte.
+        """
+        if self.semantic_store is None:
+            return
+        try:
+            self.semantic_store.index_incident(
+                incident_id=incident.incident_id,
+                title=incident.title,
+                raw_text=raw_text,
+                component=incident.component,
+                status=incident.status,
+            )
+        except Exception as exc:  # cuota, red o proveedor: solo se avisa
+            print(
+                f"incidentops.semantic: no se pudo indexar {incident.incident_id}: "
+                f"{exc!r}",
+                file=sys.stderr,
+                flush=True,
+            )
 
     @staticmethod
     def _resolve_reference_time(

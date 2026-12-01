@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from datetime import datetime
-from typing import FrozenSet, Literal, Optional
+from typing import FrozenSet, List, Literal, Optional
 
 SeverityLevel = Literal["P0", "P1", "P2", "P3"]
 IncidentStatus = Literal["OPEN", "IN_PROGRESS", "ESCALATION_REQUIRED", "RESOLVED"]
@@ -65,6 +65,39 @@ class SLAEvaluation:
     remaining_minutes: int
     is_breached: bool
     requires_escalation: bool
+
+
+@dataclass(frozen=True)
+class SimilarIncidentMatch:
+    """Coincidencia semántica de un incidente indexado frente a una consulta.
+
+    Es un registro de datos inmutable: el dominio no conoce vectores, motores
+    ni proveedores de embeddings; el adaptador traduce su respuesta a esta
+    entidad.
+    """
+
+    incident_id: str
+    title: str
+    component: str
+    status: IncidentStatus
+    similarity_score: float
+    snippet: str
+
+
+@dataclass(frozen=True)
+class DuplicateDetectionResult:
+    """Resultado de la detección de duplicados abiertos de un reporte entrante.
+
+    `strategy` nombra la técnica que produjo la decisión y `rationale` la
+    explica en lenguaje natural; `candidate_ids` conserva la evidencia
+    considerada, aunque finalmente no se marque duplicado.
+    """
+
+    is_duplicate: bool
+    duplicate_of: List[str]
+    strategy: str
+    rationale: str
+    candidate_ids: List[str]
 
 
 @dataclass

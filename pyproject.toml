@@ -6,6 +6,10 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
     "fastapi>=0.115.0",
+    "langchain-google-genai>=4.4.3",
+    "langgraph>=1.2.25",
+    "mcp>=2.3.0",
+    "pgvector>=0.5.1",
     "psycopg[binary]>=3.3.9",
     "pydantic>=2.9.0",
     "tiktoken>=0.8.0",

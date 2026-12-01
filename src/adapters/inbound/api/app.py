@@ -19,7 +19,7 @@ from src.adapters.inbound.api.schemas import (
     TriageRequest,
     TriageResponse,
 )
-from src.adapters.outbound.factory import create_repository
+from src.adapters.outbound.factory import create_incident_service
 from src.application.services import (
     IncidentAlreadyExistsError,
     IncidentNotFoundError,
@@ -65,7 +65,7 @@ def _problem_response(
 
 def create_app(service: Optional[IncidentService] = None) -> FastAPI:
     """Crea la aplicación FastAPI inyectando el caso de uso compartido."""
-    incident_service = service or IncidentService(repository=create_repository())
+    incident_service = service or create_incident_service()
     app = FastAPI(title="IncidentOps", version="0.1.0")
 
     @app.post(

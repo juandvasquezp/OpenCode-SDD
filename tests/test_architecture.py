@@ -10,8 +10,14 @@ SRC = PROJECT_ROOT / "src"
 
 FRAMEWORKS = {"fastapi", "pydantic", "psycopg", "sqlite3", "typer", "uvicorn"}
 
-# Drivers de salida autorizados exclusivamente en src/adapters/outbound/ (ADR-004).
-OUTPUT_DRIVERS = {"psycopg"}
+# Drivers de salida autorizados exclusivamente en src/adapters/outbound/ (ADR-004, ADR-006, ADR-007).
+OUTPUT_DRIVERS = {
+    "psycopg",
+    "pgvector",
+    "langchain_google_genai",
+    "langgraph",
+    "pydantic",
+}
 
 
 def _imports(path: Path) -> Iterator[str]:
