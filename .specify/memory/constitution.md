@@ -89,6 +89,18 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
 - El dominio se prueba sin I/O; los adaptadores secundarios, con `:memory:` o dobles de prueba.
   Los smoke tests `-m` se conservan como verificación rápida, no como sustituto de la suite.
 
+### VI. Evaluación Sistemática de Agentes
+
+- Todo código de evaluación reside **fuera del núcleo de negocio** (`evals/`); `mlflow` queda
+  prohibido por Ruff (`TID251`) en `src/domain/`, `src/application/` y `src/adapters/inbound/`
+  (ADR-009). Las evaluaciones en vivo ejecutan contra contenedores dedicados del perfil `eval`
+  (`db-eval` + `mlflow`) y jamás alteran la base de datos operativa.
+- Toda evaluación de agentes combina scorers deterministas sobre contratos estructurados con un
+  LLM-as-a-Judge parametrizado (`GEMINI_JUDGE_MODEL`, separado del modelo del agente), exige
+  pruebas unitarias 100% offline en `tests/` y requiere auditoría periódica de los veredictos del
+  juez contra juicio humano (matriz de confusión y acuerdo simple, complementados con κ de Cohen
+  cuando el desbalance de clases lo amerite).
+
 ## Reglas de Frontera y Persistencia
 
 - Los esquemas de transporte (Pydantic, modelos de CLI) viven en el adaptador y se mapean a
@@ -153,4 +165,4 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
 - Revisión de cumplimiento: cada cambio verifica Ruff, la suite `pytest` y la prueba de
   arquitectura antes de darse por terminado. La guía operativa de runtime vive en `AGENTS.md`.
 
-**Versión**: 1.2.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-12-01
+**Versión**: 1.3.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-12-10

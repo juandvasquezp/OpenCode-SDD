@@ -11,6 +11,7 @@ Borrador. Hitos ordenados de forma tentativa; cada uno entrega valor operativo p
 | **H005** | Adaptador MCP para clientes LLM |
 | **H006** | Duplicados semánticos y búsqueda por similitud |
 | **H007** | Triaje agéntico con respaldo determinista |
+| **H008** | Evaluación sistemática de agentes (*graders & evals*) |
 
 ## H001 — Triaje multi-interfaz
 
@@ -88,6 +89,20 @@ como referencia, preservando el motor determinista como respaldo automático en 
 - **Listo cuando** un reporte parafraseado se clasifica usando el historial de incidentes
   similares, y el mismo reporte, con el agente caído o sin credenciales, se clasifica de forma
   determinista por cualquiera de los tres canales.
+
+## H008 — Evaluación sistemática de agentes (*graders & evals*)
+
+Disponer de una suite de evaluación reproducible que compare cuantitativamente los clasificadores
+deterministas heredados frente a los agentes LangGraph, en métricas exactas y en calidad de
+justificación (LLM-as-a-Judge), sobre una plataforma de evaluación autohospedada en contenedores.
+
+- La suite vive fuera del núcleo hexagonal (`evals/`) y ejecuta contra contenedores dedicados del
+  perfil `eval`, sin alterar la base de datos operativa.
+- Cada evaluación combina scorers deterministas sobre contratos estructurados con un juez LLM
+  parametrizado, y se audita periódicamente contra veredictos humanos.
+- **Listo cuando** las corridas comparativas del baseline y del agente son reproducibles desde
+  terminal, comparables en la UI de la plataforma, y la confiabilidad del juez queda medida contra
+  juicio humano.
 
 ## Fuera de alcance por ahora
 

@@ -74,6 +74,18 @@ pero esa ruta no existe.
   healthchecks `pg_isready` en `db` y sobre `/health` en `api`, `depends_on: service_healthy`).
   Archivos: `Dockerfile` (multi-etapa, `python:3.12-slim` + `uv sync --frozen --no-dev`),
   `.dockerignore` y `docker-compose.yml` en la raíz.
+- Evaluación de agentes (Semana 4, ADR-009; constitución §VI): `docker compose --profile eval up -d
+  db-eval mlflow` levanta `db-eval` (pgvector en :5433) y `mlflow` (MLflow 3 en :5000, volumen
+  `mlflow_data`). `uv run --env-file .env python -m evals.run_dedup_eval [--skip-judge]` — suite de
+  duplicados (`dedup_heuristic_baseline` vs `dedup_langgraph_agent` en
+  `incidentops-dedup-evals`); `uv run --env-file .env python -m evals.run_triage_eval [--skip-judge]` —
+  suite de triaje (`triage_rules_baseline` vs `triage_langgraph_agent` en
+  `incidentops-triage-evals`); `uv run --env-file .env python -m evals.inspect_eval --experiment
+  <experimento> [--run-name <corrida>] [--output <ruta.md>]` — inspector CLI de corridas para
+  instancias sin acceso al puerto 5000. Todo el código de evaluación vive en `evals/` (fuera del
+  núcleo hexagonal); `mlflow` está vetado por Ruff (`TID251`) en `src/domain/`,
+  `src/application/` y `src/adapters/inbound/`; las pruebas de las suites
+  (`tests/test_week4_dedup_evals.py`, `tests/test_week4_triage_evals.py`) son 100% offline.
 
 `uv run pytest` debe estar en verde para dar un cambio por terminado. Los smoke tests `-m` se
 conservan como verificación rápida.
