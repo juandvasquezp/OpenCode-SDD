@@ -12,3 +12,6 @@ venv/
 Thumbs.db
 *.tmp
 *.swp
+*.pdf
+# Reportes temporales de evaluación (Semana 4): se regeneran con evals.inspect_eval
+evals/dedup_report.md
