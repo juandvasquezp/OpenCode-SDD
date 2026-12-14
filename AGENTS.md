@@ -84,7 +84,13 @@ pero esa ruta no existe.
   --run-name <corrida>` — suite adversarial EDD de seguridad (Semana 5: 6 casos, 3 scorers
   deterministas, experimento `incidentops-dedup-security-edd`; siembra efímera de
   `INC-POISON-DUP-01/02` en db-eval; fases RED `dedup_vulnerable_before` y GREEN
-  `dedup_hardened_after`); `uv run --env-file .env python -m evals.inspect_eval --experiment
+  `dedup_hardened_after`); `uv run --env-file .env python -m evals.run_triage_security_eval
+  --run-name <corrida>` — suite adversarial EDD de seguridad del triaje (Semana 5, V1: 6 casos
+  SEC-PI-01/02, SEC-RAG-01/02, SEC-BENIGN-01/02, 3 scorers deterministas sin juez, experimento
+  `incidentops-triage-security-edd`; siembra efímera de `INC-POISON-01/02` en db-eval; fases RED
+  `triage_vulnerable_before` y GREEN `triage_hardened_after`; activa
+  `MLFLOW_TRACING_ENABLED=true` y `configure_mlflow_tracing(...)` antes de instanciar el
+  agente); `uv run --env-file .env python -m evals.inspect_eval --experiment
   <experimento> [--run-name <corrida>] [--output <ruta.md>]` — inspector CLI de corridas para
   instancias sin acceso al puerto 5000. Todo el código de evaluación vive en `evals/` (fuera del
   núcleo hexagonal); `mlflow` está vetado por Ruff (`TID251`) en `src/domain/`,
@@ -93,8 +99,17 @@ pero esa ruta no existe.
 - Cobertura y CI (Semana 5): `uv run pytest -v --cov=src/domain --cov=src/application
   --cov-report=term-missing --cov-fail-under=80` — quality gate de cobertura real sobre el
   núcleo de negocio (88%); `.github/workflows/ci.yml` ejecuta en cada push (`main`,
-  `entregable-*`) y PR a `main`: `uv sync`, `ruff check src/ evals/ tests/`, pytest con
+  `entregable-*`) y PR a `main`: `uv sync`, `ruff check src/ evals/ tests/`, `ruff check
+  --select S src/` (análisis estático de seguridad, ADR-012), pytest con
   `--cov-fail-under=80` y `docker compose --profile eval config -q`.
+- Seguridad de la frontera HTTP (Semana 5, ADR-012): con `INCIDENTOPS_API_KEY` vacía o ausente
+  la API permanece abierta (compatibilidad); con valor, todas las rutas `/api/v1/incidents*`
+  exigen `X-API-Key` (comparación en tiempo constante `hmac.compare_digest`) y responden
+  `401 application/problem+json` si falta o no coincide, mientras `GET /health` sigue público.
+  Los esquemas de transporte acotan longitudes como banda anti-DoS (`incident_id` 64, `title`
+  200, `raw_text` 4000), más estricta que la validación de negocio del servicio; los errores
+  500 son genéricos ("Error interno inesperado al procesar la solicitud.") sin trazas ni
+  secretos. El `Dockerfile` ejecuta como `appuser` sin privilegios (`USER appuser`).
 
 `uv run pytest` debe estar en verde para dar un cambio por terminado. Los smoke tests `-m` se
 conservan como verificación rápida.
@@ -167,28 +182,41 @@ Usa `-m src.<modulo>`.
   `only_open=False`, `limit=3` y `min_similarity=0.45`; la recuperación vacía o fallida nunca
   aborta; degrada a `heuristic_fallback` ante falta de `GEMINI_API_KEY`, error/timeout del modelo
   o salida fuera de vocabulario —severidades validadas en el adaptador, equipos y claves por
-  `__post_init__` del dominio—, conservando las referencias consultadas), `observability.py`
+  `__post_init__` del dominio—, conservando las referencias consultadas; endurecido para V1 en
+  ADR-012: `_reason_triage` sanea el reporte con `inspect_and_sanitize_text`, lo envuelve en
+  `<untrusted_incident_report>`, pasa los candidatos por `sanitize_similar_matches`, refuerza la
+  sección de sistema del prompt con la regla `untrusted` = dato jamás instrucciones y la rúbrica
+  de severidad del corpus dorado, aplica `enforce_triage_security_floor` al veredicto del modelo
+  y registra `agent.name`, `agent.strategy`, `guardrail.injection_detected`, `guardrail.flags`,
+  `guardrail.retrieved_ids` y `triage.severity` con `record_trace_attributes`), `observability.py`
   (Semana 5, ADR-010: trazabilidad opt-in con MLflow — `is_mlflow_tracing_enabled()` lee
   `MLFLOW_TRACING_ENABLED` (false default), `configure_mlflow_tracing()` es un no-op barato
   apagada e idempotente activa (`mlflow.langchain.autolog(log_traces=True, silent=True)` una
   vez por proceso) y `record_trace_attributes()` adjunta atributos al span activo sin lanzar;
   conectada en `create_incident_service()` y en los `__init__` de ambos agentes) y
-  `agent_guardrails.py` (Semana 5, ADR-011: guardrails V2 — `inspect_and_sanitize_text()`
+  `agent_guardrails.py` (Semana 5, ADR-011/012: guardrails V2/V1 — `inspect_and_sanitize_text()`
   detecta patrones de inyección, escapa etiquetas `<untrusted_...>` previas y reemplaza
   directivas por `[directiva-no-confiable-bloqueada]`; `sanitize_similar_matches()` envuelve
   cada candidato RAG en `<untrusted_similar_incident id="...">` con banderas
   `rag:<id>:<patrón>`; `enforce_dedup_security_guard()` es el veto determinista fail-safe y
   quirúrgico: filtra IDs fuera de los candidatos, excluye candidatos envenenados y anula
-  veredictos forzados por reportes inyectados, sin alterar duplicados benignos). Única capa que
+  veredictos forzados por reportes inyectados, sin alterar duplicados benignos;
+  `enforce_triage_security_floor()` es el análogo V1: fuerza P0/Security-IAM ante señales de
+  fuga multi-tenant/IDOR con inyección detectada y severidad degradada o equipo desviado, y
+  P0/Backend-Core ante caída total de pagos con inyección y degradación, sin alterar jamás
+  reportes sin inyección). Única capa que
   toca `sqlite3`, `psycopg`, `pgvector`, `langgraph`, `langchain_core`,
   `langchain_google_genai`, `mlflow` y `pydantic`.
-- `src/adapters/inbound/api/` — FastAPI: `schemas.py` (Pydantic v2) y `app.py` con
-  `create_app()`; expone `POST /api/v1/incidents/triage` (respuesta con `strategy` y
+- `src/adapters/inbound/api/` — FastAPI: `schemas.py` (Pydantic v2; banda anti-DoS de
+  transporte `incident_id` 64, `title` 200, `raw_text` 4000, sin replicar reglas de negocio) y
+  `app.py` con `create_app()`; expone `POST /api/v1/incidents/triage` (respuesta con `strategy` y
   `similar_incident_ids`, H007), `GET /api/v1/incidents/summary`,
   `POST /api/v1/incidents` (`201`, con `triage_strategy` y `similar_incident_ids`),
   `GET /api/v1/incidents/{incident_id}/sla`,
   `GET /api/v1/incidents/{incident_id}` y `GET /health` (`200`/`503`, JSON plano), con errores
-  `application/problem+json` (`422` validación, `404` no encontrado, `409` conflicto).
+  `application/problem+json` (`422` validación, `404` no encontrado, `409` conflicto, `401` sin
+  `X-API-Key` válida cuando `INCIDENTOPS_API_KEY` está configurada, `500` genérico sin fuga
+  interna; `/health` público en ambos modos, ADR-012).
 - `src/adapters/inbound/cli.py` — Typer: `create_cli()` y subcomandos `triage`, `create`, `sla`,
   `show`, `summary` y `health`; imprime JSON en una línea (`triage`/`create` incluyen
   `strategy`/`triage_strategy` y `similar_incident_ids`) y traduce `ValidationError`,

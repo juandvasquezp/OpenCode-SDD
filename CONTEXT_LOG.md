@@ -613,6 +613,17 @@ Completa la tabla con los resultados obtenidos al auditar los símbolos con `uv 
 - Nota (H007, implementación, 2026-12-01): re-medición tras implementar el triaje agéntico — el alcance de la fuerza bruta pasa de 36 → 37 archivos (206,585 → 226,175 caracteres; 48,215 → 52,509 tokens) al sumarse `src/adapters/outbound/langgraph_triage_agent.py`. El nivel `grep` de `classify_incident_report` sube de 5 → 6 archivos (7,199 → 10,738 tokens) porque el agente importa el motor de reglas del dominio como fallback; el de `evaluate_sla_status` conserva 7 archivos y sube a 11,824 tokens (crecen `services.py` y `models.py`). Los bloques LSP crecen levemente (1,436 tokens, 97.3%; y 1,152 tokens, 97.8%) porque `TriageResult` ganó dos campos aditivos.
 - Nota (H008, 2026-12-10): re-medición tras la gobernanza de la evaluación sistemática de agentes (ADR-009) — el alcance de la fuerza bruta pasa de 37 → 38 archivos (226,175 → 234,713 caracteres; 52,509 → 54,735 tokens) al sumarse `docs/adr/009-plataforma-evaluacion-agentes-mlflow.md`. Los niveles `grep` y LSP no cambian en tokens absolutos porque la suite de evaluación vive en `evals/` y `tests/`, fuera del alcance del auditor (`src/**/*.py`, `data/*.json` y `docs/adr/*.md`), y no añade código que invoque los símbolos auditados (10,738 tokens sobre 6 archivos y 11,824 sobre 7). Los bloques LSP siguen siendo los más económicos (1,152 tokens, 97.9%; y 1,436 tokens, 97.4%).
 - Nota (Semana 5, 2026-12-14): re-medición tras el endurecimiento de seguridad EDD (ADR-010 y ADR-011) — el alcance de la fuerza bruta pasa de 38 → 42 archivos (234,713 → 270,882 caracteres; 54,735 → 63,433 tokens) al sumarse `src/adapters/outbound/observability.py`, `src/adapters/outbound/agent_guardrails.py`, `docs/adr/010-trazabilidad-opt-in-mlflow-agentes.md` y `docs/adr/011-guardrails-seguridad-frontera-adaptadores.md`. El nivel `grep` de `classify_incident_report` conserva 6 archivos y sube a 10,808 tokens (crece el agente de triaje con la conexión de trazabilidad); el de `evaluate_sla_status` conserva 7 archivos y 11,824 tokens. Los bloques LSP no cambian (1,152 tokens, 98.2%; y 1,436 tokens, 97.7%): los guardrails y la observabilidad viven en la capa de adaptadores y no invocan los símbolos del dominio.
+- Nota (H009, 2026-12-14): re-medición tras el endurecimiento de seguridad V1/V4 (ADR-012) — el
+  alcance de la fuerza bruta pasa de 42 → 43 archivos (270,882 → 292,667 caracteres; 63,433 →
+  68,747 tokens) al sumarse `docs/adr/012-endurecimiento-seguridad-v1-v4-en-adaptadores.md` (sin
+  archivos `src/` nuevos: crecen `agent_guardrails.py` y `langgraph_triage_agent.py` con el piso
+  de seguridad y el saneamiento del prompt, y `sqlite_repository.py`/`postgres_repository.py`/
+  `pgvector_semantic_store.py` con el SQL estático de la remediación S608). El nivel `grep` de
+  `classify_incident_report` conserva 6 archivos y sube a 11,994 tokens (el agente endurecido
+  importa los guardrails y crece su nodo de razonamiento); el de `evaluate_sla_status` conserva
+  7 archivos y sube levemente a 11,826 tokens. Los bloques LSP siguen siendo los más económicos
+  y no cambian (1,152 tokens, 98.3%; y 1,436 tokens, 97.9%): el endurecimiento vive en
+  adaptadores y no invoca los símbolos del dominio.
 
 ### 4.2 Comparación de Formatos de Serialización (`--compare-formats`)
 Registra los tokens medidos con `tiktoken` para los 10 incidentes en JSON indentado, JSON compacto, YAML y CSV, y explica qué formato elegirías al inyectar datos tabulares o logs largos en la ventana de contexto.
