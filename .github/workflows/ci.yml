@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "entregable-*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  quality-gate:
+    name: Estilo, pruebas con cobertura y orquestación
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar uv con caché
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Instalación reproducible de dependencias
+        run: uv sync
+
+      - name: Estilo y fronteras hexagonales (Ruff, TID251)
+        run: uv run ruff check src/ evals/ tests/
+
+      - name: Suite completa con umbral de cobertura (>= 80%)
+        run: >
+          uv run pytest -v
+          --cov=src/domain --cov=src/application
+          --cov-report=term-missing
+          --cov-fail-under=80
+
+      - name: Validar la orquestación de evaluación
+        run: docker compose --profile eval config -q

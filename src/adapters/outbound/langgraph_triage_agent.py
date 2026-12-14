@@ -24,6 +24,7 @@ from typing import Dict, List, Optional, TypedDict, get_args
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
+from src.adapters.outbound.observability import configure_mlflow_tracing
 from src.application.ports import IncidentSemanticSearchPort, TriageClassifierPort
 from src.domain.models import (
     VALID_DUPLICATE_GROUP_KEYS,
@@ -128,6 +129,10 @@ class LangGraphTriageAgent(TriageClassifierPort):
         semantic_store: Optional[IncidentSemanticSearchPort] = None,
         llm=None,
     ) -> None:
+        # Trazabilidad opt-in (no-op con MLFLOW_TRACING_ENABLED=false): al
+        # vivir aquí, también los evals que instancian el agente directamente
+        # quedan instrumentados sin tocar el dominio.
+        configure_mlflow_tracing()
         self.semantic_store = semantic_store
         self._llm = llm
         self._structured = None

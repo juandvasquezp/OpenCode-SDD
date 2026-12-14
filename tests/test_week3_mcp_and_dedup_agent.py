@@ -199,7 +199,7 @@ ROOT_CAUSE_LABELS: Dict[str, str] = {
     "redis-maxmemory-eviction": "expulsión de claves por maxmemory en Redis",
 }
 
-_CANDIDATE_ID_LINE = re.compile(r"^- id:\s*(\S+)")
+_CANDIDATE_ID_LINE = re.compile(r'^<untrusted_similar_incident id="([^"]+)"')
 
 
 def _root_causes(text: str) -> frozenset:
@@ -235,27 +235,32 @@ def _candidate_blocks(candidates_section: str) -> List[Tuple[str, str]]:
 class DeterministicFakeLLM:
     """Doble de `ChatGoogleGenerativeAI`: misma interfaz, decisión por reglas.
 
-    Sin clave, sin red y sin latencia. `invoke` recibe el prompt del grafo, separa
-    el incidente nuevo de sus candidatos y confirma solo los candidatos que
-    comparten una causa raíz explícita. Si se inyecta `error`, simula un timeout.
+    Sin clave, sin red y sin latencia. `invoke` recibe los mensajes del grafo
+    (SystemMessage + HumanMessage con el dato externo delimitado en etiquetas
+    `<untrusted_...>`), separa el incidente nuevo de sus candidatos y confirma
+    solo los candidatos que comparten una causa raíz explícita. Si se inyecta
+    `error`, simula un timeout.
     """
 
     def __init__(self, error: Optional[Exception] = None) -> None:
         self.error = error
         self.structured_calls = 0
-        self.prompts: List[str] = []
+        self.prompts: List[Any] = []
         self.schemas: List[Any] = []
 
     def with_structured_output(self, schema: Any) -> "DeterministicFakeLLM":
         self.schemas.append(schema)
         return self
 
-    def invoke(self, prompt: str) -> _DuplicateVerdict:
+    def invoke(self, prompt: Any) -> _DuplicateVerdict:
         self.prompts.append(prompt)
         self.structured_calls += 1
         if self.error is not None:
             raise self.error
-        new_section, _, candidates_section = prompt.partition("Candidatos:")
+        human = prompt[-1].content if isinstance(prompt, list) else prompt
+        new_section, _, candidates_section = human.partition(
+            "Candidatos recuperados del historial"
+        )
         candidates_section = candidates_section.split(
             "Devuelve en duplicate_ids", 1
         )[0]
@@ -570,8 +575,9 @@ def test_bdd_mcp_create_incident_clasifica_persiste_e_indexa() -> None:
 
 def test_bdd_mcp_search_similar_incidents_usa_similitud_coseno() -> None:
     """Dado un almacén sembrado, cuando el cliente invoca search_similar_incidents,
-    entonces recibe el total y los seis campos por coincidencia, con la similitud
-    coseno del doble y el filtro de activos aplicado por defecto."""
+    entonces recibe el total y los siete campos por coincidencia, con la
+    similitud coseno del doble, el filtro de activos aplicado por defecto y la
+    advertencia de contenido no confiable por elemento (Semana 5)."""
     repository = create_repository("sqlite:///:memory:")
     store = InMemoryCosineSemanticStore()
     _seed_store(
@@ -610,7 +616,9 @@ def test_bdd_mcp_search_similar_incidents_usa_similitud_coseno() -> None:
         "status",
         "similarity_score",
         "snippet",
+        "untrusted_content_warning",
     }
+    assert match["untrusted_content_warning"].startswith("untrusted_content:")
     assert match["status"] == "OPEN"
     assert 0.0 <= match["similarity_score"] <= 1.0
     assert 0.5 <= match["similarity_score"], "la consulta y el documento comparten falla"

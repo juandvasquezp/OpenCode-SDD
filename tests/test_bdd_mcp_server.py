@@ -18,7 +18,10 @@ import pytest
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
-from src.adapters.inbound.mcp_server import create_mcp_server
+from src.adapters.inbound.mcp_server import (
+    UNTRUSTED_CONTENT_WARNING,
+    create_mcp_server,
+)
 from src.adapters.outbound.factory import create_incident_service
 from src.application.services import IncidentService
 from src.domain.models import SimilarIncidentMatch
@@ -222,10 +225,14 @@ def test_bdd_mcp_create_conflicto_por_identificador(mcp_server: MCPServer) -> No
 
 def test_bdd_mcp_summary_almacen_vacio(mcp_server: MCPServer) -> None:
     """Dado un almacén vacío, cuando se invoca get_active_incidents_summary,
-    entonces devuelve ceros y una lista vacía."""
+    entonces devuelve ceros, una lista vacía y la advertencia de contenido
+    no confiable (etiquetado de datos externos, Semana 5)."""
     payload = _call(mcp_server, "get_active_incidents_summary")
 
-    assert payload == {"total_active": 0, "breached_count": 0, "incidents": []}
+    assert payload["total_active"] == 0
+    assert payload["breached_count"] == 0
+    assert payload["incidents"] == []
+    assert payload["untrusted_content_warning"].startswith("untrusted_content:")
 
 
 def test_bdd_mcp_summary_paridad_con_el_servicio(
@@ -234,14 +241,19 @@ def test_bdd_mcp_summary_paridad_con_el_servicio(
     seeded_repository,
 ) -> None:
     """Dado el almacén sembrado de control, cuando se resume por MCP con la misma
-    referencia, entonces el resultado coincide con el del caso de uso compartido."""
+    referencia, entonces el resultado coincide con el del caso de uso compartido
+    más la advertencia de contenido no confiable que añade la frontera MCP."""
     arguments = {"reference_time": SUMMARY_REFERENCE_TIME}
 
     payload = _call(mcp_server, "get_active_incidents_summary", arguments)
 
-    assert payload == mcp_service.get_active_incidents_summary(
+    expected = mcp_service.get_active_incidents_summary(
         reference_time=SUMMARY_REFERENCE_TIME
     )
+    assert payload == {
+        **expected,
+        "untrusted_content_warning": UNTRUSTED_CONTENT_WARNING,
+    }
     assert payload["total_active"] == 5
     assert payload["breached_count"] == 1
 
@@ -364,7 +376,8 @@ def test_bdd_mcp_search_similar_paridad_con_el_servicio(
 ) -> None:
     """Dado un almacén con una coincidencia, cuando el cliente busca incidentes
     parecidos por MCP, entonces recibe el total y los mismos campos que el caso
-    de uso compartido, con la similitud coseno."""
+    de uso compartido, con la similitud coseno y la advertencia de contenido
+    no confiable por elemento (etiquetado de datos externos, Semana 5)."""
     payload = _call(
         semantic_mcp_server,
         "search_similar_incidents",
@@ -374,7 +387,13 @@ def test_bdd_mcp_search_similar_paridad_con_el_servicio(
     expected = semantic_service.search_similar_incidents(
         "gateway de pagos 502", limit=3, only_open=True
     )
-    assert payload == {"total": 1, "matches": expected}
+    assert payload == {
+        "total": 1,
+        "matches": [
+            {**match, "untrusted_content_warning": UNTRUSTED_CONTENT_WARNING}
+            for match in expected
+        ],
+    }
     match = payload["matches"][0]
     assert set(match) == {
         "incident_id",
@@ -383,6 +402,7 @@ def test_bdd_mcp_search_similar_paridad_con_el_servicio(
         "status",
         "similarity_score",
         "snippet",
+        "untrusted_content_warning",
     }
     assert match["similarity_score"] == 0.93
 

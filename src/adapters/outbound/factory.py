@@ -25,6 +25,7 @@ from src.adapters.outbound.langgraph_triage_agent import (
     LangGraphTriageAgent,
     RuleBasedTriageClassifier,
 )
+from src.adapters.outbound.observability import configure_mlflow_tracing
 from src.adapters.outbound.pgvector_semantic_store import PgVectorIncidentSemanticStore
 from src.adapters.outbound.postgres_repository import PostgresIncidentRepository
 from src.adapters.outbound.sqlite_repository import SQLiteIncidentRepository
@@ -67,10 +68,17 @@ def create_incident_service(database_url: Optional[str] = None) -> IncidentServi
     se compone con solo la credencial presente: sin almacén vectorial clasifica
     sin referencias de contexto. Sin credencial se componen el detector
     heurístico y el clasificador de reglas del dominio (baseline determinista).
+
+    La composición también conecta la trazabilidad opt-in de MLflow
+    (`MLFLOW_TRACING_ENABLED`, apagada por defecto): al ser idempotente y
+    `no-op` con la bandera en `false`, no afecta pruebas offline ni CI, y con
+    la bandera activa captura trazas de las peticiones reales de REST, CLI y
+    MCP (Semana 5).
     """
     url = _resolve_database_url(database_url)
     repository = create_repository(url)
     api_key = os.environ.get("GEMINI_API_KEY")
+    configure_mlflow_tracing()
 
     semantic_store = None
     duplicate_detector = HeuristicDuplicateDetector(repository=repository)

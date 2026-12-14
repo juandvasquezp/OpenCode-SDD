@@ -16,7 +16,12 @@ OUTPUT_DRIVERS = {
     "pgvector",
     "langchain_google_genai",
     "langgraph",
+    # Mensajería LangChain para separar instrucciones de sistema del dato
+    # externo delimitado (guardrails V2, Semana 5, ADR-010).
+    "langchain_core",
     "pydantic",
+    # Instrumentación de trazas opt-in (Semana 5, ADR-010): solo en outbound.
+    "mlflow",
 }
 
 

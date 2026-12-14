@@ -211,9 +211,14 @@ def test_verificacion_del_modelo_conserva_solo_candidatos_reales() -> None:
     assert result.strategy == STRATEGY_LLM
     assert result.rationale == "misma causa raíz"
     assert result.candidate_ids == ["INC-1", "INC-2"]
-    # El prompt incluye el incidente nuevo y ambos candidatos.
-    prompt = chain.prompts[0]
-    assert "INC-9999" in prompt and "INC-1" in prompt and "INC-2" in prompt
+    # El prompt separa sistema de dato externo: el mensaje humano incluye el
+    # incidente nuevo y ambos candidatos dentro de etiquetas untrusted.
+    messages = chain.prompts[0]
+    human_content = messages[-1].content
+    assert "INC-9999" in human_content
+    assert "INC-1" in human_content and "INC-2" in human_content
+    assert "<untrusted_incident_report>" in human_content
+    assert "<untrusted_similar_incident" in human_content
     assert llm.schemas == [_DuplicateVerdict]
 
 

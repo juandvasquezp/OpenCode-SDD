@@ -80,12 +80,21 @@ pero esa ruta no existe.
   duplicados (`dedup_heuristic_baseline` vs `dedup_langgraph_agent` en
   `incidentops-dedup-evals`); `uv run --env-file .env python -m evals.run_triage_eval [--skip-judge]` —
   suite de triaje (`triage_rules_baseline` vs `triage_langgraph_agent` en
-  `incidentops-triage-evals`); `uv run --env-file .env python -m evals.inspect_eval --experiment
+  `incidentops-triage-evals`); `uv run --env-file .env python -m evals.run_dedup_security_eval
+  --run-name <corrida>` — suite adversarial EDD de seguridad (Semana 5: 6 casos, 3 scorers
+  deterministas, experimento `incidentops-dedup-security-edd`; siembra efímera de
+  `INC-POISON-DUP-01/02` en db-eval; fases RED `dedup_vulnerable_before` y GREEN
+  `dedup_hardened_after`); `uv run --env-file .env python -m evals.inspect_eval --experiment
   <experimento> [--run-name <corrida>] [--output <ruta.md>]` — inspector CLI de corridas para
   instancias sin acceso al puerto 5000. Todo el código de evaluación vive en `evals/` (fuera del
   núcleo hexagonal); `mlflow` está vetado por Ruff (`TID251`) en `src/domain/`,
   `src/application/` y `src/adapters/inbound/`; las pruebas de las suites
   (`tests/test_week4_dedup_evals.py`, `tests/test_week4_triage_evals.py`) son 100% offline.
+- Cobertura y CI (Semana 5): `uv run pytest -v --cov=src/domain --cov=src/application
+  --cov-report=term-missing --cov-fail-under=80` — quality gate de cobertura real sobre el
+  núcleo de negocio (88%); `.github/workflows/ci.yml` ejecuta en cada push (`main`,
+  `entregable-*`) y PR a `main`: `uv sync`, `ruff check src/ evals/ tests/`, pytest con
+  `--cov-fail-under=80` y `docker compose --profile eval config -q`.
 
 `uv run pytest` debe estar en verde para dar un cambio por terminado. Los smoke tests `-m` se
 conservan como verificación rápida.
@@ -158,8 +167,21 @@ Usa `-m src.<modulo>`.
   `only_open=False`, `limit=3` y `min_similarity=0.45`; la recuperación vacía o fallida nunca
   aborta; degrada a `heuristic_fallback` ante falta de `GEMINI_API_KEY`, error/timeout del modelo
   o salida fuera de vocabulario —severidades validadas en el adaptador, equipos y claves por
-  `__post_init__` del dominio—, conservando las referencias consultadas). Única capa que toca
-  `sqlite3`, `psycopg`, `pgvector`, `langgraph`, `langchain_google_genai` y `pydantic`.
+  `__post_init__` del dominio—, conservando las referencias consultadas), `observability.py`
+  (Semana 5, ADR-010: trazabilidad opt-in con MLflow — `is_mlflow_tracing_enabled()` lee
+  `MLFLOW_TRACING_ENABLED` (false default), `configure_mlflow_tracing()` es un no-op barato
+  apagada e idempotente activa (`mlflow.langchain.autolog(log_traces=True, silent=True)` una
+  vez por proceso) y `record_trace_attributes()` adjunta atributos al span activo sin lanzar;
+  conectada en `create_incident_service()` y en los `__init__` de ambos agentes) y
+  `agent_guardrails.py` (Semana 5, ADR-011: guardrails V2 — `inspect_and_sanitize_text()`
+  detecta patrones de inyección, escapa etiquetas `<untrusted_...>` previas y reemplaza
+  directivas por `[directiva-no-confiable-bloqueada]`; `sanitize_similar_matches()` envuelve
+  cada candidato RAG en `<untrusted_similar_incident id="...">` con banderas
+  `rag:<id>:<patrón>`; `enforce_dedup_security_guard()` es el veto determinista fail-safe y
+  quirúrgico: filtra IDs fuera de los candidatos, excluye candidatos envenenados y anula
+  veredictos forzados por reportes inyectados, sin alterar duplicados benignos). Única capa que
+  toca `sqlite3`, `psycopg`, `pgvector`, `langgraph`, `langchain_core`,
+  `langchain_google_genai`, `mlflow` y `pydantic`.
 - `src/adapters/inbound/api/` — FastAPI: `schemas.py` (Pydantic v2) y `app.py` con
   `create_app()`; expone `POST /api/v1/incidents/triage` (respuesta con `strategy` y
   `similar_incident_ids`, H007), `GET /api/v1/incidents/summary`,
@@ -174,12 +196,16 @@ Usa `-m src.<modulo>`.
 - `src/adapters/inbound/mcp_server.py` — MCP (ADR-005): `create_mcp_server(service=None)` y
   herramientas `@mcp.tool()` (`triage_incident`, `create_incident`,
   `get_active_incidents_summary`, `evaluate_incident_sla`, `get_incident_lifecycle`,
-  `check_health`); los docstrings de `triage_incident` y `create_incident` documentan los campos
-  `strategy`/`triage_strategy` y `similar_incident_ids`, el rol de la memoria semántica como
-  referencia de contexto y el respaldo determinista ante fallos del proveedor (H007); se compone
-  con `create_incident_service()` y traduce las excepciones del
-  servicio a `ToolError` con prefijos estables; `app = create_mcp_server()` y `mcp.run()`
-  (`stdio`) en `__main__`.
+  `search_similar_incidents`, `check_health`); los docstrings de `triage_incident` y
+  `create_incident` documentan los campos `strategy`/`triage_strategy` y
+  `similar_incident_ids`, el rol de la memoria semántica como referencia de contexto y el
+  respaldo determinista ante fallos del proveedor (H007); se compone con
+  `create_incident_service()` y traduce las excepciones del servicio a `ToolError` con prefijos
+  estables. Seguridad V3 (Semana 5, ADR-011): `is_mcp_readonly_enabled()` lee
+  `INCIDENTOPS_MCP_READONLY` (false default) y, activa, `create_incident` lanza
+  `PermissionError` traducido a `forbidden`; `get_active_incidents_summary` y cada elemento de
+  `search_similar_incidents` incluyen `UNTRUSTED_CONTENT_WARNING` (etiquetado de datos
+  externos no confiables); `app = create_mcp_server()` y `mcp.run()` (`stdio`) en `__main__`.
 - `src/models.py`, `src/triage_rules.py`, `src/sla_calculator.py` — shims de compatibilidad que
   reexportan desde `src/domain/`; conservan los comandos `-m` y los imports heredados.
 - `src/incident_repository.py` — SQLite heredado; importa la tabla de SLA y el evaluador desde
