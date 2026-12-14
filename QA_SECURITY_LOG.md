@@ -96,6 +96,13 @@ endurecimiento de esta semana; Después = comportamiento verificado hoy):
   4. `uv run pytest -v --cov=src/domain --cov=src/application --cov-report=term-missing
      --cov-fail-under=80` — **241 passed**, cobertura 87.74 %.
   5. `docker compose --profile eval config -q` — **Compose OK**.
+- **Nota sobre las corridas en GitHub Actions**: los *runs* disparados por los pushes de esta
+  semana aparecen como fallidos en el tablero de Actions porque la cuenta está bloqueada por
+  un problema de facturación (cuenta *free*): el job nunca arranca ("The job was not started
+  because your account is locked due to a billing issue", ~4 s). No es un fallo del pipeline:
+  la evidencia de los cinco pasos es la ejecución local documentada arriba, y el workflow
+  quedó verificado estructuralmente (`docker compose --profile eval config -q` y registro
+  activo del workflow `CI` en el repositorio).
 
 
 ## 5. Informe de Revisión Humana sobre Código y Pruebas Generadas por IA
