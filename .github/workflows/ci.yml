@@ -25,6 +25,9 @@ jobs:
       - name: Estilo y fronteras hexagonales (Ruff, TID251)
         run: uv run ruff check src/ evals/ tests/
 
+      - name: Análisis estático de seguridad (Ruff, reglas S)
+        run: uv run ruff check --select S src/
+
       - name: Suite completa con umbral de cobertura (>= 80%)
         run: >
           uv run pytest -v

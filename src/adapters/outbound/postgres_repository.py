@@ -45,9 +45,46 @@ _INDEX_DUP = (
     "ON incidents (duplicate_group_key, status)"
 )
 
-_SELECT_COLUMNS = (
-    "incident_id, title, component, severity, status, "
-    "created_at, resolved_at, duplicate_group_key, recommended_team"
+# SQL estático y parametrizado por variante (remediación S608, H009): nada de
+# f-strings ni construcción dinámica; cada consulta es una constante completa.
+# Paridad semántica exacta con SQLite (ADR-004): solo cambia el marcador `%s`.
+_UPSERT = (
+    "INSERT INTO incidents "
+    "(incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team) "
+    "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
+    "ON CONFLICT (incident_id) DO UPDATE SET "
+    "title = EXCLUDED.title, component = EXCLUDED.component, "
+    "severity = EXCLUDED.severity, status = EXCLUDED.status, "
+    "created_at = EXCLUDED.created_at, resolved_at = EXCLUDED.resolved_at, "
+    "duplicate_group_key = EXCLUDED.duplicate_group_key, "
+    "recommended_team = EXCLUDED.recommended_team"
+)
+
+_SELECT_BY_ID = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents WHERE incident_id = %s"
+)
+
+_SELECT_ACTIVE_BY_DUP_KEY = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents "
+    "WHERE duplicate_group_key = %s AND status IN (%s, %s, %s) "
+    "ORDER BY created_at ASC"
+)
+
+_LIST_ACTIVE = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents WHERE status IN (%s, %s, %s)"
+)
+
+_LIST_ACTIVE_BY_COMPONENT = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents WHERE status IN (%s, %s, %s) AND LOWER(component) = LOWER(%s)"
 )
 
 
@@ -88,14 +125,7 @@ class PostgresIncidentRepository(IncidentRepositoryPort):
         """Inserta o actualiza el incidente por su identificador (upsert)."""
         conn = self._connect()
         conn.execute(
-            f"INSERT INTO incidents ({_SELECT_COLUMNS}) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) "
-            "ON CONFLICT (incident_id) DO UPDATE SET "
-            "title = EXCLUDED.title, component = EXCLUDED.component, "
-            "severity = EXCLUDED.severity, status = EXCLUDED.status, "
-            "created_at = EXCLUDED.created_at, resolved_at = EXCLUDED.resolved_at, "
-            "duplicate_group_key = EXCLUDED.duplicate_group_key, "
-            "recommended_team = EXCLUDED.recommended_team",
+            _UPSERT,
             (
                 incident.incident_id,
                 incident.title,
@@ -113,19 +143,14 @@ class PostgresIncidentRepository(IncidentRepositoryPort):
     def get_incident(self, incident_id: str) -> Optional[Incident]:
         """Devuelve el incidente con el identificador dado, o None si no existe."""
         conn = self._connect()
-        row = conn.execute(
-            f"SELECT {_SELECT_COLUMNS} FROM incidents WHERE incident_id = %s",
-            (incident_id,),
-        ).fetchone()
+        row = conn.execute(_SELECT_BY_ID, (incident_id,)).fetchone()
         return _row_to_incident(row) if row is not None else None
 
     def find_open_duplicates(self, duplicate_group_key: str) -> List[Incident]:
         """Devuelve los incidentes activos con la clave dada, del más antiguo al más reciente."""
         conn = self._connect()
         rows = conn.execute(
-            f"SELECT {_SELECT_COLUMNS} FROM incidents "
-            "WHERE duplicate_group_key = %s AND status IN (%s, %s, %s) "
-            "ORDER BY created_at ASC",
+            _SELECT_ACTIVE_BY_DUP_KEY,
             (duplicate_group_key, *ACTIVE_STATUSES),
         ).fetchall()
         return [_row_to_incident(row) for row in rows]
@@ -133,12 +158,13 @@ class PostgresIncidentRepository(IncidentRepositoryPort):
     def list_active_incidents(self, component_filter: Optional[str] = None) -> List[Incident]:
         """Devuelve los incidentes activos, con filtro opcional insensible a mayúsculas."""
         conn = self._connect()
-        query = f"SELECT {_SELECT_COLUMNS} FROM incidents WHERE status IN (%s, %s, %s)"
-        params: List[str] = list(ACTIVE_STATUSES)
-        if component_filter is not None:
-            query += " AND LOWER(component) = LOWER(%s)"
-            params.append(component_filter)
-        rows = conn.execute(query, params).fetchall()
+        if component_filter is None:
+            rows = conn.execute(_LIST_ACTIVE, list(ACTIVE_STATUSES)).fetchall()
+            return [_row_to_incident(row) for row in rows]
+        rows = conn.execute(
+            _LIST_ACTIVE_BY_COMPONENT,
+            [*ACTIVE_STATUSES, component_filter],
+        ).fetchall()
         return [_row_to_incident(row) for row in rows]
 
     def check_health(self) -> bool:

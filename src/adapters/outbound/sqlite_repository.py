@@ -44,9 +44,39 @@ _INDEX_DUP = (
     "ON incidents (duplicate_group_key, status)"
 )
 
-_SELECT_COLUMNS = (
-    "incident_id, title, component, severity, status, "
-    "created_at, resolved_at, duplicate_group_key, recommended_team"
+# SQL estático y parametrizado por variante (remediación S608, H009): nada de
+# f-strings ni construcción dinámica; cada consulta es una constante completa.
+_INSERT_OR_REPLACE = (
+    "INSERT OR REPLACE INTO incidents "
+    "(incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team) "
+    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+)
+
+_SELECT_BY_ID = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents WHERE incident_id = ?"
+)
+
+_SELECT_ACTIVE_BY_DUP_KEY = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents "
+    "WHERE duplicate_group_key = ? AND status IN (?, ?, ?) "
+    "ORDER BY created_at ASC"
+)
+
+_LIST_ACTIVE = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents WHERE status IN (?, ?, ?)"
+)
+
+_LIST_ACTIVE_BY_COMPONENT = (
+    "SELECT incident_id, title, component, severity, status, "
+    "created_at, resolved_at, duplicate_group_key, recommended_team "
+    "FROM incidents WHERE status IN (?, ?, ?) AND LOWER(component) = LOWER(?)"
 )
 
 
@@ -88,8 +118,7 @@ class SQLiteIncidentRepository(IncidentRepositoryPort):
     def save_incident(self, incident: Incident) -> None:
         """Inserta o reemplaza el incidente por su identificador."""
         self.conn.execute(
-            f"INSERT OR REPLACE INTO incidents ({_SELECT_COLUMNS}) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            _INSERT_OR_REPLACE,
             (
                 incident.incident_id,
                 incident.title,
@@ -106,30 +135,26 @@ class SQLiteIncidentRepository(IncidentRepositoryPort):
 
     def get_incident(self, incident_id: str) -> Optional[Incident]:
         """Devuelve el incidente con el identificador dado, o None si no existe."""
-        row = self.conn.execute(
-            f"SELECT {_SELECT_COLUMNS} FROM incidents WHERE incident_id = ?",
-            (incident_id,),
-        ).fetchone()
+        row = self.conn.execute(_SELECT_BY_ID, (incident_id,)).fetchone()
         return _row_to_incident(row) if row is not None else None
 
     def find_open_duplicates(self, duplicate_group_key: str) -> List[Incident]:
         """Devuelve los incidentes activos con la clave dada, del más antiguo al más reciente."""
         rows = self.conn.execute(
-            f"SELECT {_SELECT_COLUMNS} FROM incidents "
-            "WHERE duplicate_group_key = ? AND status IN (?, ?, ?) "
-            "ORDER BY created_at ASC",
+            _SELECT_ACTIVE_BY_DUP_KEY,
             (duplicate_group_key, *ACTIVE_STATUSES),
         ).fetchall()
         return [_row_to_incident(row) for row in rows]
 
     def list_active_incidents(self, component_filter: Optional[str] = None) -> List[Incident]:
         """Devuelve los incidentes activos, con filtro opcional insensible a mayúsculas."""
-        query = f"SELECT {_SELECT_COLUMNS} FROM incidents WHERE status IN (?, ?, ?)"
-        params: List[str] = list(ACTIVE_STATUSES)
-        if component_filter is not None:
-            query += " AND LOWER(component) = LOWER(?)"
-            params.append(component_filter)
-        rows = self.conn.execute(query, params).fetchall()
+        if component_filter is None:
+            rows = self.conn.execute(_LIST_ACTIVE, list(ACTIVE_STATUSES)).fetchall()
+            return [_row_to_incident(row) for row in rows]
+        rows = self.conn.execute(
+            _LIST_ACTIVE_BY_COMPONENT,
+            [*ACTIVE_STATUSES, component_filter],
+        ).fetchall()
         return [_row_to_incident(row) for row in rows]
 
     def check_health(self) -> bool:

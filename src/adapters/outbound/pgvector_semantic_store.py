@@ -21,8 +21,6 @@ from psycopg.rows import dict_row
 from src.application.ports import IncidentSemanticSearchPort
 from src.domain.models import IncidentStatus, SimilarIncidentMatch
 
-ACTIVE_STATUS_SQL = "('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED')"
-
 DEFAULT_EMBEDDING_MODEL = "gemini-embedding-001"
 EMBEDDING_DIMENSIONS = 768
 
@@ -185,7 +183,9 @@ class PgVectorIncidentSemanticStore(IncidentSemanticSearchPort):
         query = _SEARCH
         params: List[Any] = [vector, vector, float(min_similarity)]
         if only_open:
-            query += f" AND status IN {ACTIVE_STATUS_SQL}"
+            # Apéndice estático (remediación S608 preventiva, H009): literal fijo,
+            # sin f-strings ni interpolación de constantes en el SQL.
+            query += " AND status IN ('OPEN', 'IN_PROGRESS', 'ESCALATION_REQUIRED')"
         if exclude_incident_id is not None:
             query += " AND incident_id <> %s"
             params.append(exclude_incident_id)

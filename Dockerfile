@@ -13,5 +13,9 @@ WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY src/ ./src/
 ENV PATH="/app/.venv/bin:$PATH"
+# Runtime de mínimo privilegio: usuario no root según la práctica recomendada
+# de Docker (H009, contrato C6).
+RUN useradd --create-home --shell /usr/sbin/nologin appuser
+USER appuser
 EXPOSE 8000
 CMD ["uvicorn", "src.adapters.inbound.api.app:app", "--host", "0.0.0.0", "--port", "8000"]

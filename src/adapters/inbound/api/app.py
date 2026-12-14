@@ -1,9 +1,11 @@
 """Adaptador primario HTTP de IncidentOps."""
 
+import hmac
+import os
 from dataclasses import asdict
-from typing import List, Optional
+from typing import Dict, List, Optional
 
-from fastapi import FastAPI, Query, Request, status
+from fastapi import Depends, FastAPI, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -39,6 +41,27 @@ PROBLEM_MALFORMED_JSON = "urn:incidentops:problem:malformed-json"
 PROBLEM_INTERNAL = "urn:incidentops:problem:internal-error"
 PROBLEM_CONFLICT = "urn:incidentops:problem:incident-conflict"
 PROBLEM_NOT_FOUND = "urn:incidentops:problem:incident-not-found"
+PROBLEM_UNAUTHORIZED = "urn:incidentops:problem:unauthorized"
+
+
+class _UnauthorizedError(Exception):
+    """Señala un rechazo de autenticación de la frontera HTTP (H009, contrato C3)."""
+
+
+def _verify_optional_api_key(request: Request) -> None:
+    """Exige `X-API-Key` solo cuando `INCIDENTOPS_API_KEY` tiene valor (C3).
+
+    La clave se lee del entorno en cada solicitud para que las pruebas puedan
+    activar o desactivar la frontera con `monkeypatch.setenv`. La comparación
+    es en tiempo constante (`hmac.compare_digest`) y el rechazo no distingue
+    en el cuerpo si la clave faltó o si fue inválida.
+    """
+    configured = os.environ.get("INCIDENTOPS_API_KEY", "").strip()
+    if not configured:
+        return
+    provided = request.headers.get("x-api-key", "")
+    if not hmac.compare_digest(provided.encode("utf-8"), configured.encode("utf-8")):
+        raise _UnauthorizedError()
 
 
 def _problem_response(
@@ -47,6 +70,7 @@ def _problem_response(
     title: str,
     detail: str,
     errors: Optional[List[ProblemError]] = None,
+    headers: Optional[Dict[str, str]] = None,
 ) -> JSONResponse:
     """Construye una respuesta `application/problem+json` según RFC 9457."""
     body = ProblemDetail(
@@ -60,6 +84,7 @@ def _problem_response(
         status_code=status_code,
         content=body.model_dump(),
         media_type="application/problem+json",
+        headers=headers,
     )
 
 
@@ -73,6 +98,7 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
         response_model=TriageResponse,
         status_code=status.HTTP_200_OK,
         summary="Clasifica un reporte de incidente",
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def triage_incident(payload: TriageRequest) -> JSONResponse:
         result = incident_service.triage_incident(payload.incident_id, payload.raw_text)
@@ -89,6 +115,7 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
         response_model=None,
         status_code=status.HTTP_200_OK,
         summary="Resumen de solo lectura de incidentes activos",
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def get_active_incidents_summary(
         component: Optional[str] = Query(
@@ -117,6 +144,7 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
         response_model=None,
         status_code=status.HTTP_201_CREATED,
         summary="Crea un incidente de forma persistente con su clasificación",
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def create_incident(payload: CreateIncidentRequest) -> JSONResponse:
         result = incident_service.create_incident(
@@ -206,6 +234,7 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
         response_model=None,
         status_code=status.HTTP_200_OK,
         summary="Auditoría determinista del SLA de un incidente",
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def evaluate_incident_sla(
         incident_id: str,
@@ -231,6 +260,7 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
         response_model=None,
         status_code=status.HTTP_200_OK,
         summary="Consulta del ciclo de vida de un incidente por identificador",
+        dependencies=[Depends(_verify_optional_api_key)],
     )
     def get_incident_lifecycle(incident_id: str) -> JSONResponse:
         result = incident_service.get_incident_lifecycle(incident_id=incident_id)
@@ -268,13 +298,26 @@ def create_app(service: Optional[IncidentService] = None) -> FastAPI:
             [ProblemError(field="incident_id", message=message)],
         )
 
+    @app.exception_handler(_UnauthorizedError)
+    async def handle_unauthorized(
+        _request: Request, _exc: _UnauthorizedError
+    ) -> JSONResponse:
+        # Mismo cuerpo tanto si la clave faltó como si fue inválida (C3).
+        return _problem_response(
+            status.HTTP_401_UNAUTHORIZED,
+            PROBLEM_UNAUTHORIZED,
+            "No autorizado",
+            "Autenticación de API requerida: encabezado X-API-Key ausente o inválido.",
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.exception_handler(Exception)
     async def handle_internal_error(_request: Request, _exc: Exception) -> JSONResponse:
         return _problem_response(
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             PROBLEM_INTERNAL,
             "Error interno",
-            "Fallo interno no controlado.",
+            "Error interno inesperado al procesar la solicitud.",
         )
 
     return app

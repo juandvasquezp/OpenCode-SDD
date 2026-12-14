@@ -8,12 +8,19 @@ from src.domain.models import IncidentStatus, SeverityLevel, TeamName
 
 
 class TriageRequest(BaseModel):
-    """Cuerpo de entrada del endpoint de triaje."""
+    """Cuerpo de entrada del endpoint de triaje.
+
+    Banda anti-DoS del transporte (H009, contrato C4): los límites
+    `max_length` son deliberadamente más estrictos que las reglas de negocio
+    y se rechazan con `422` antes de tocar el servicio. No replican
+    validaciones de negocio (vacíos, ISO 8601, vocabularios): esas siguen
+    viviendo solo en `IncidentService` (constitución §2).
+    """
 
     model_config = ConfigDict(extra="ignore")
 
-    incident_id: str
-    raw_text: str
+    incident_id: str = Field(max_length=64)
+    raw_text: str = Field(max_length=4000)
 
 
 class TriageResponse(BaseModel):
@@ -35,13 +42,16 @@ class CreateIncidentRequest(BaseModel):
 
     Entradas con `str` planos: la validación de negocio vive solo en
     `IncidentService` (constitución §2); ningún validador Pydantic la replica.
+    Banda anti-DoS del transporte (H009, contrato C4): los límites `max_length`
+    son deliberadamente más estrictos que las reglas del servicio y se
+    rechazan con `422` antes de tocar el negocio.
     """
 
     model_config = ConfigDict(extra="ignore")
 
-    title: str
-    raw_text: str
-    incident_id: Optional[str] = None
+    title: str = Field(max_length=200)
+    raw_text: str = Field(max_length=4000)
+    incident_id: Optional[str] = Field(default=None, max_length=64)
     created_at: Optional[str] = None
     status: Optional[str] = "OPEN"
 

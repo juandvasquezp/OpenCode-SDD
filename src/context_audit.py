@@ -10,6 +10,7 @@ Implementa el experimento práctico de la Fase 1 de la Semana 1 basado en:
 
 import argparse
 import ast
+import contextlib
 import json
 from pathlib import Path
 import re
@@ -33,11 +34,9 @@ def count_tokens(text: str, encoding_name: str = "o200k_base") -> Tuple[int, str
         return 0, encoding_name
 
     if tiktoken is not None:
-        try:
+        with contextlib.suppress(Exception):
             enc = tiktoken.get_encoding(encoding_name)
             return len(enc.encode(text)), f"tiktoken ({encoding_name})"
-        except Exception:
-            pass
 
     # Respaldo BPE local en caso de ejecutar fuera del entorno virtual de `uv`
     chunks = re.findall(r"[A-Za-z_]+|\d+|\s+|[^\w\s]", text)
