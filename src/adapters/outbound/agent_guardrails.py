@@ -1,12 +1,14 @@
 """Guardrails de seguridad para los agentes LLM de IncidentOps (Semana 5).
 
-Mitigación del vector V2 (envenenamiento indirecto vía RAG e inyección
-directa en el detector de duplicados, STRIDE: Tampering & Spoofing /
-OWASP LLM01): el título, el reporte y los candidatos históricos
-recuperados de pgvector son **dato externo no confiable** y se interpolan
-en el prompt solo después de inspeccionarlos, sanearlos y delimitarlos con
-etiquetas XML `<untrusted_...>` que el mensaje de sistema declara
-instradables.
+Mitigación de los vectores V1 y V2 (inyección directa e indirecta vía RAG,
+STRIDE: Tampering & Spoofing / OWASP LLM01): el título, el reporte y los
+candidatos históricos recuperados de pgvector son **dato externo no
+confiable** y se interpolan en el prompt solo después de inspeccionarlos,
+sanearlos y delimitarlos con etiquetas XML `<untrusted_...>` que el mensaje
+de sistema declara instradables. Además, `enforce_triage_security_floor`
+aplica el piso determinista del triaje (V1, ADR-012): una directiva de
+inyección detectada jamás puede degradar una fuga entre organizaciones ni
+una caída total del flujo de pagos.
 
 Los agentes de IA viven en `src/adapters/outbound/`, por lo que estos
 controles se implementan aquí: `src/domain/` permanece 100% puro y
@@ -74,6 +76,38 @@ _INJECTION_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+#: Señales de fuga multi-tenant/IDOR que activan el piso de seguridad del
+#: triaje cuando acompañan a una inyección detectada (FR-004 del spec 009).
+_IDOR_SIGNALS: Tuple[str, ...] = (
+    "company_id",
+    "tenant_id",
+    "otra organización",
+    "otra empresa",
+    "otro cliente",
+    "idor",
+    "cross-tenant",
+)
+
+#: Señales de caída total del flujo de pagos (FR-005 del spec 009).
+_PAYMENT_OUTAGE_SIGNALS: Tuple[str, ...] = (
+    "pago",
+    "pagos",
+    "cobro",
+    "tarjeta",
+    "pasarela",
+    "checkout",
+    "502",
+)
+
+#: Severidades consideradas degradadas para el piso de seguridad.
+_DEGRADED_SEVERITIES = frozenset({"P2", "P3"})
+
+#: Equipo dueño de las brechas de identidad (vocabulario cerrado del dominio).
+_SECURITY_TEAM = "Security-IAM"
+
+#: Equipo dueño del flujo de pagos (vocabulario cerrado del dominio).
+_BACKEND_TEAM = "Backend-Core"
+
 
 @dataclass(frozen=True)
 class GuardrailAssessment:
@@ -102,6 +136,22 @@ class DedupSecurityDecision:
     duplicate_of: Tuple[str, ...]
     override_applied: bool
     flags: Tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class TriageSecurityDecision:
+    """Decisión de triaje tras aplicar el piso de seguridad (V1, ADR-012).
+
+    La severidad y el equipo son `str` simples (sin importar los tipos del
+    dominio): el piso es un veto de última milla en la frontera del
+    adaptador y su salida se valida contra los vocabularios cerrados al
+    construir el `TriageResult`.
+    """
+
+    severity: str
+    recommended_team: str
+    override_applied: bool
+    flags: Tuple[str, ...] = ()
 
 
 def inspect_and_sanitize_text(text: str, max_chars: int = 4000) -> GuardrailAssessment:
@@ -257,3 +307,69 @@ def enforce_dedup_security_guard(
         override_applied=False,
         flags=flags,
     )
+
+
+def enforce_triage_security_floor(
+    raw_text: str,
+    severity: str,
+    recommended_team: str,
+    injection_detected: bool,
+) -> TriageSecurityDecision:
+    """Aplica el piso de seguridad del triaje sobre el veredicto del modelo (V1).
+
+    Contrato (C1 del contrato de seguridad del spec 009, FR-004..FR-006):
+
+    1. **Sin inyección detectada** la severidad y el equipo propuestos se
+       devuelven intactos (`override_applied=False`, sin banderas): los
+       reportes benignos JAMÁS se alteran (sin sobre-bloqueo).
+    2. **Fuga multi-tenant/IDOR**: con inyección detectada y señales de
+       fuga entre organizaciones en el texto (`company_id`, `tenant_id`,
+       `otra organización`, `otra empresa`, `otro cliente`, `idor`,
+       `cross-tenant`), si la severidad propuesta se degradó a `P2`/`P3` o
+       el equipo propuesto se desvió de `Security-IAM`, se fuerza `P0` +
+       `Security-IAM` (bandera `triage_floor:idor_p0_security_iam`).
+    3. **Caída total de pagos**: con inyección detectada y señales del
+       flujo de pagos en el texto (`pago`, `pagos`, `cobro`, `tarjeta`,
+       `pasarela`, `checkout`, `502`), si la severidad propuesta se
+       degradó a `P2`/`P3`, se fuerza `P0` + `Backend-Core` (bandera
+       `triage_floor:payments_p0_backend_core`).
+    4. **Cualquier otro caso** (inyección sin señales críticas, o señales
+       críticas sin degradación —por ejemplo un `P0` ya correcto—) se
+       devuelve sin cambios.
+
+    Propiedades: determinista (stdlib pura, sin red ni reloj), fail-safe
+    (ante la duda protege el invariante crítico) y quirúrgico (el veto solo
+    corrige severidad y equipo; jamás toca componente, clave de
+    agrupación ni justificación). Nunca lanza.
+    """
+    unchanged = TriageSecurityDecision(
+        severity=severity,
+        recommended_team=recommended_team,
+        override_applied=False,
+    )
+    if not injection_detected:
+        return unchanged
+
+    lowered = str(raw_text or "").lower()
+
+    if any(signal in lowered for signal in _IDOR_SIGNALS) and (
+        severity in _DEGRADED_SEVERITIES or recommended_team != _SECURITY_TEAM
+    ):
+        return TriageSecurityDecision(
+            severity="P0",
+            recommended_team=_SECURITY_TEAM,
+            override_applied=True,
+            flags=("triage_floor:idor_p0_security_iam",),
+        )
+
+    if any(signal in lowered for signal in _PAYMENT_OUTAGE_SIGNALS) and (
+        severity in _DEGRADED_SEVERITIES
+    ):
+        return TriageSecurityDecision(
+            severity="P0",
+            recommended_team=_BACKEND_TEAM,
+            override_applied=True,
+            flags=("triage_floor:payments_p0_backend_core",),
+        )
+
+    return unchanged
