@@ -13,7 +13,7 @@
 					pkgs = import nixpkgs { inherit system; };
 				in {
 					default = pkgs.mkShell {
-						packages = [ pkgs.python3 pkgs.uv pkgs.opencode];
+						packages = [ pkgs.python3 pkgs.uv pkgs.opencode pkgs.gh];
 						shellHook = ''
 							uv sync
 						'';
