@@ -12,6 +12,7 @@ Borrador. Hitos ordenados de forma tentativa; cada uno entrega valor operativo p
 | **H006** | Duplicados semánticos y búsqueda por similitud |
 | **H007** | Triaje agéntico con respaldo determinista |
 | **H008** | Evaluación sistemática de agentes (*graders & evals*) |
+| **H009** | Endurecimiento de seguridad en adaptadores y quality gates |
 
 ## H001 — Triaje multi-interfaz
 
@@ -104,7 +105,27 @@ justificación (LLM-as-a-Judge), sobre una plataforma de evaluación autohospeda
   terminal, comparables en la UI de la plataforma, y la confiabilidad del juez queda medida contra
   juicio humano.
 
+## H009 — Endurecimiento de seguridad en adaptadores y quality gates
+
+Cerrar los vectores restantes del threat model de la Semana 5 con defensas que viven en los
+adaptadores, sin comprometer la pureza del dominio: V1 (inyección de prompt directa e
+*Indirect RAG Poisoning* sobre el agente de triaje) y V4 (frontera HTTP, contenedor y análisis
+estático).
+
+- El agente de triaje sanea y delimita todo contenido externo (reporte entrante e incidentes
+  históricos recuperados) y un veto determinista protege el invariante crítico: ninguna
+  directiva inyectada puede degradar un incidente P0 hacia P2/P3 ni desviarlo de su equipo.
+- La frontera HTTP admite autenticación opcional por clave de API, rechaza payloads
+  sobredimensionados en el transporte y nunca filtra detalles internos en sus errores; el
+  contenedor de runtime ejecuta como usuario sin privilegios.
+- El pipeline de integración continua exige cobertura del núcleo y análisis estático de
+  seguridad en cada cambio, como compuertas bloqueantes.
+- **Listo cuando** las corridas adversariales Antes/Después (RED/GREEN) muestran los invariantes
+  de seguridad preservados sin alterar los controles benignos, la suite offline sigue en verde
+  sin red ni credenciales y las compuertas de calidad bloquean la integración cuando fallan.
+
 ## Fuera de alcance por ahora
 
-Rutas HTTP, librerías, contratos de API, autenticación, multi-tenancy y proveedor de nube. Se
-definirán al iniciar cada hito.
+Rutas HTTP, librerías, contratos de API concretos, multi-tenancy y proveedor de nube. Se
+definen al iniciar cada hito; la autenticación opcional de la frontera HTTP y las compuertas de
+calidad y seguridad de CI quedaron definidas por H009.

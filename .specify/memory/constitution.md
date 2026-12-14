@@ -101,6 +101,27 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
   juez contra juicio humano (matriz de confusión y acuerdo simple, complementados con κ de Cohen
   cuando el desbalance de clases lo amerite).
 
+### VII. Seguridad de Agentes y Fronteras
+
+- Toda la lógica de saneamiento de prompts, delimitación de contenido no confiable y vetos de
+  seguridad vive en `src/adapters/outbound/` (`agent_guardrails.py`); el dominio permanece 100%
+  puro y jamás conoce conceptos de prompts, inyecciones o modelos de lenguaje (ADR-011,
+  ADR-012).
+- El contenido externo no confiable (reportes entrantes, incidentes históricos recuperados por
+  búsqueda semántica) que entra a un prompt de agente se sanea y se delimita obligatoriamente
+  con etiquetas `untrusted`; el que sale hacia un cliente LLM (MCP) se etiqueta con advertencia
+  de dato no confiable.
+- Los invariantes críticos del triaje se protegen con un veto determinista fail-safe en el
+  adaptador: ninguna directiva inyectada puede degradar un incidente P0 (fuga
+  multi-tenant/IDOR o caída total de pagos) ni desviarlo de su equipo, y los reportes benignos
+  jamás se alteran (sin over-blocking).
+- Mínimo privilegio por defecto: los adaptadores primarios pueden exigir credenciales por
+  entorno (`INCIDENTOPS_API_KEY` con comparación en tiempo constante, `INCIDENTOPS_MCP_READONLY`)
+  sin replicar reglas de negocio, y el contenedor de runtime ejecuta como usuario sin
+  privilegios.
+- Las compuertas de calidad y seguridad de CI son bloqueantes en cada cambio: cobertura mínima
+  del núcleo (`--cov-fail-under=80`) y análisis estático de seguridad (`ruff --select S`).
+
 ## Reglas de Frontera y Persistencia
 
 - Los esquemas de transporte (Pydantic, modelos de CLI) viven en el adaptador y se mapean a
@@ -132,7 +153,9 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
   nuevo copia su lógica. La deuda intencional de `get_active_incidents_summary` se conserva hasta
   que una tarea pida explícitamente optimizarla.
 - Fuera de alcance (se definen al iniciar el hito correspondiente y no pueden contradecir los
-  principios): contratos HTTP concretos, autenticación, multi-tenancy, proveedor de nube y CI.
+  principios): contratos HTTP concretos, multi-tenancy y proveedor de nube. La autenticación
+  opcional de la frontera HTTP y las compuertas de calidad/seguridad de CI quedaron definidas
+  por el Principio VII (H009).
 
 ## Flujo de Desarrollo y Definition of Done
 
@@ -156,7 +179,7 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
 - Enmiendas:
   - Cambiar el Principio I exige un ADR aceptado (afecta comportamiento observable).
   - Cambiar el Principio II exige un ADR que reemplace a ADR-003.
-  - Cambiar los Principios III–V o las secciones de reglas y flujo exige actualizar
+  - Cambiar los Principios III–VII o las secciones de reglas y flujo exige actualizar
     `pyproject.toml` y `AGENTS.md` en el mismo cambio.
   - Toda enmienda actualiza versión y fechas del pie.
 - Versionado del documento (semántico): MAJOR por eliminación o redefinición incompatible de
@@ -165,4 +188,4 @@ dirección de dependencias no son opcionales, aunque la migración sea increment
 - Revisión de cumplimiento: cada cambio verifica Ruff, la suite `pytest` y la prueba de
   arquitectura antes de darse por terminado. La guía operativa de runtime vive en `AGENTS.md`.
 
-**Versión**: 1.3.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-12-10
+**Versión**: 1.4.0 | **Ratificada**: 2026-11-23 | **Última enmienda**: 2026-12-14
